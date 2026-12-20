@@ -1,0 +1,35 @@
+Tracegate UI
+Copyright 2026 David Tufts
+
+Third-party content
+-------------------
+public/vendor/three: three.js r187, MIT License (see public/vendor/three/LICENSE).
+
+public/js/vendor/brand-film: motion parts of brand-film (https://github.com/davidscotttufts/brand-film), MIT License
+  (see its LICENSE and NOTICE.md, which carry the notices of the parts it ports).
+
+public/assets: 3D models and textures reused from openflow3d (https://github.com/davidscotttufts/openflow3d):
+
+robot.glb
+  Humanoid robot made for openflow3d (CC0 1.0) on the MakeHuman "game_engine" rig (CC0), with
+  Idle, Walk and Work motions.
+
+human-male.glb, human-female.glb, skin-*.webp
+  From openflow3d. Made with MakeHuman / MPFB 2 (makehumancommunity.org): base mesh, body proxies,
+  clothes, hair, eyes, eyebrows and skins from the MakeHuman system assets, CC0 1.0; rig: MakeHuman
+  "game_engine". Idle, Walk and Work motions made for openflow3d (CC0). Changes (by openflow3d):
+  simplified, textures resized; the medium skin is the European skin darkened.
+
+packing-station.glb
+  "Packing_Station" by Open Robotics (Cole Biesemeyer), Gazebo Fuel,
+  https://fuel.gazebosim.org/1.0/OpenRobotics/models/Packing_Station
+  CC BY 4.0. Changes (by openflow3d): rotated to Y-up.
+
+concrete-color.webp, concrete-normal.webp, concrete-rough.webp
+  "Concrete048" from ambientCG.com, CC0 1.0.
+
+cladding-normal.webp
+  "CorrugatedSteel003" from ambientCG.com, CC0 1.0 (normal map only).
+
+CC BY 4.0: http://creativecommons.org/licenses/by/4.0/
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/

@@ -1,0 +1,19 @@
+{
+  "name": "tracegate-ui",
+  "version": "0.1.0",
+  "description": "Tracegate UI: a live 3D floor and dashboard for your AI coding agents and their CI: sessions, subagents, worktrees, PRs, GitHub Actions, tracegate-ci gates and its release bus, with andon alarms.",
+  "type": "module",
+  "bin": { "tracegate-ui": "server.mjs" },
+  "files": ["server.mjs", "collector/", "public/", "tracegate-ui.config.example.json", "NOTICE", "LICENSE", "README.md"],
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/davidscotttufts/tracegate-ui.git" },
+  "homepage": "https://github.com/davidscotttufts/tracegate-ui#readme",
+  "bugs": { "url": "https://github.com/davidscotttufts/tracegate-ui/issues" },
+  "keywords": ["tracegate", "ci", "dashboard", "claude-code", "agents", "github-actions", "three.js"],
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check:leaks": "node scripts/check-leaks.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

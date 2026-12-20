@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tracegate: your agent fleet</title>
+<link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="labels"></div>
+<main id="dashboard" aria-label="Dashboard" hidden></main>
+<div id="view-fade" aria-hidden="true"></div>
+
+<header id="topbar">
+  <div class="brand"><svg viewBox="0 0 512 512" width="24" height="24" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#0f1b2d"/><path d="M206 412 V218 a72 72 0 0 1 144 0 V412" fill="none" stroke="#e8eef6" stroke-width="36" stroke-linecap="round"/><polyline points="56,312 96,312 128,240 160,240 190,312 388,312 414,338 462,282" fill="none" stroke="#3ddc97" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b>Trace</b>gate</span><span id="mode-badge" class="badge" hidden></span></div>
+  <button id="btn-alarms" class="health" title="What needs you (A)" aria-controls="andon"><span class="hp-dot" aria-hidden="true"></span><span id="alarm-count">All calm</span></button>
+  <nav id="view-seg" class="seg" aria-label="View"></nav>
+  <button id="btn-cmd" class="cmd-btn" title="Find anything or run any action (⌘K)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2"/></svg><span class="cmd-text">Find a session, repo, PR or action</span><kbd>⌘K</kbd></button>
+  <div class="tools">
+    <button id="btn-fit" title="Fit the whole floor in view (H)" aria-label="Fit the whole floor in view"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tl">Fit</span></button>
+    <button id="btn-walk" title="Walk the floor (F)" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="13" cy="4" r="2" fill="currentColor"/><path d="M10 21l2-6 3 3v3M8 12l3-4 4 2 2 3M11 8l-1 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tl">Walk</span></button>
+    <button id="btn-tour" title="Cinematic tour (T)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg><span class="tl">Tour</span></button>
+    <button id="btn-feeds" title="Data feeds" aria-haspopup="true" aria-expanded="false" aria-controls="feeds"><span class="hp-dot ok" aria-hidden="true"></span><span id="feeds-sum" class="tl">Feeds</span></button>
+    <button id="btn-more" title="Labels, sound, privacy, legend" aria-haspopup="true" aria-expanded="false" aria-controls="more" aria-label="More"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg></button>
+  </div>
+  <div id="feeds" class="popover" aria-label="Data feeds" hidden></div>
+  <div id="more" class="popover menu-pop" hidden>
+    <button id="btn-labels" title="Labels (L)" aria-pressed="true"><span>Labels</span><kbd>L</kbd></button>
+    <button id="btn-jam" title="Where's the jam: heat on the cells where work is stuck (J)" aria-pressed="false"><span>Where's the jam</span><kbd>J</kbd></button>
+    <button id="btn-weather" title="Weather: the sky follows your clock, storms follow alarms" aria-pressed="true"><span>Weather</span></button>
+    <button id="btn-sound" title="Sound (S)" aria-pressed="false"><span>Sound</span><kbd>S</kbd></button>
+    <button id="btn-redact" title="Privacy mode for screen recording (P)" aria-pressed="false"><span>Privacy mode</span><kbd>P</kbd></button>
+    <button id="btn-person" title="Who you are when you walk the floor"><span>Your person…</span><kbd>U</kbd></button>
+    <button id="btn-space" title="Layout: cell size, walkways, cells per row, spacing (this view)"><span>Layout…</span><kbd>Y</kbd></button>
+    <button id="btn-help" title="Legend and keys (?)"><span>Legend &amp; keys</span><kbd>?</kbd></button>
+  </div>
+  <div id="space" class="popover" aria-label="Layout" hidden></div>
+  <div id="person" class="popover" aria-label="Your person" hidden></div>
+</header>
+
+<aside id="explorer" class="panel">
+  <div id="kpis" aria-label="At a glance"></div>
+  <input id="search" type="search" placeholder="Filter  ( / )" autocomplete="off" aria-label="Filter machines, agents and repos">
+  <div id="tree"></div>
+</aside>
+
+<nav id="floor-picker" class="panel" aria-label="Floors" hidden></nav>
+
+<aside id="andon" class="panel" aria-label="Needs you">
+  <div id="alarm-list"></div>
+</aside>
+
+<aside id="inspector" class="panel" hidden>
+  <button class="close" id="inspector-close" aria-label="Close and go back to Needs you">×</button>
+  <div id="inspector-body"></div>
+</aside>
+
+<footer id="ticker">
+  <div class="ticker-head"><b id="live-badge">Live</b><span id="clock"></span>
+    <div id="timeline" title="The last 24 hours. Click or drag to replay from that moment."><canvas></canvas></div>
+    <span id="replay-at"></span>
+    <button id="btn-speed" class="tl-btn" title="Replay speed">300×</button>
+    <button id="btn-replay" class="tl-btn" title="Replay the last day (R)">⏮ Replay day</button>
+    <button id="ticker-focus" class="tl-btn" hidden title="Show every event again"></button>
+    <div class="filters" id="filters"></div>
+  </div>
+  <div id="ticker-list"></div>
+</footer>
+
+<div id="send-dialog" class="modal" hidden>
+  <div class="modal-card send-card" role="dialog" aria-labelledby="send-h">
+    <h2 id="send-h">Send a note on the release bus</h2>
+    <p class="send-note">The note goes on the shared bus as <b id="send-from"></b>. Sessions don't read the bus themselves, so it goes to the <b>release manager</b> on the agent's machine, who passes it on. A note asks; it never approves anything: the agent still checks with whoever runs it before it merges, closes or deploys.</p>
+    <label>To <select id="send-to"></select></label>
+    <p id="send-route" class="send-route" aria-live="polite"></p>
+    <label>About <input id="send-re" maxlength="120" placeholder="web-app#1234"></label>
+    <label>Note <textarea id="send-text" rows="10"></textarea></label>
+    <div class="send-foot"><span id="send-count"></span><span id="send-why"></span>
+      <button id="send-copy" class="tl-btn">Copy instead</button><button id="send-cancel" class="tl-btn">Cancel</button><button id="send-go" class="primary">Send on the bus</button></div>
+  </div>
+</div>
+<aside id="jam-list" class="jam-list" hidden aria-label="Where work is stuck"></aside>
+<div id="tooltip" hidden></div>
+<div id="toast-zone"></div>
+<div id="announce" class="sr-only" role="status" aria-live="polite"></div>
+
+<div id="help" class="modal" hidden>
+  <div class="modal-card">
+    <button class="close" id="help-close" aria-label="Close">×</button>
+    <h2>Reading the floor</h2>
+    <div class="legend">
+      <p class="legend-h">The islands</p>
+      <div><i class="sw robot"></i><b>Robot</b> a Claude Code session. Working at its bench = running tools; standing = idle; amber ring = stuck.</div>
+      <div><i class="sw sub"></i><b>Small robot</b> a subagent its session spawned, walking to the worktree it was given.</div>
+      <div><i class="sw vendor"></i><b>Coloured visor</b> who the agent is: Claude (amber), Devin (teal), Codex (green).</div>
+      <div><i class="sw hall"></i><b>Hall</b> one computer. The big one is this machine; the others are seen through the bus.</div>
+      <div><i class="sw cell"></i><b>Workcell</b> one repo on that machine: bench, worktree rack, andon light, design board.</div>
+      <div><i class="sw rack"></i><b>Worktree rack</b> one bay per worktree. Crate = uncommitted work; bright = touched today.</div>
+      <div><i class="sw tube"></i><b>Glowing tubes</b> the release bus. Capsules are notes between machines.</div>
+      <div><i class="sw belt"></i><b>Conveyors</b> commits travelling from a workcell to GitHub.</div>
+      <div><i class="sw port"></i><b>GitHub port</b> one dock per repo. Totes are open PRs: green ok, purple conflict, red failing, grey draft.</div>
+      <div><i class="sw lost"></i><b>Lost &amp; found cage</b> PRs nobody owns: no session, no worktree, no mention for days.</div>
+      <div><i class="sw gate"></i><b>Release gate</b> the merge-train ledger: carts are slots, coloured by result.</div>
+      <div><i class="sw office"></i><b>Design office</b> ADRs and RFCs still open. Red cards are blocked; dim cards are stuck.</div>
+    </div>
+    <h3>Keys</h3>
+    <p class="keys"><kbd>drag</kbd> orbit · <kbd>right-drag</kbd> pan · <kbd>scroll</kbd> zoom · <kbd>click</kbd> inspect · <kbd>double-click</kbd> fly to ·
+      <kbd>⌘K</kbd> find anything or run any action · <kbd>/</kbd> filter the explorer · <kbd>right-click</kbd> actions for anything · <kbd>T</kbd> tour · <kbd>V</kbd> view (islands, office, dashboard) · <kbd>F</kbd> walk as yourself, or a kayak on the water (<kbd>G</kbd> your own eyes, scroll to zoom, <kbd>WASD</kbd>/arrows, <kbd>Shift</kbd> faster, drag to look) · <kbd>R</kbd> replay the day · <kbd>space</kbd> pause replay · <kbd>S</kbd> sound (an ambient bed per 3D view) · <kbd>A</kbd> needs you · <kbd>L</kbd> labels · <kbd>P</kbd> privacy · <kbd>1</kbd>–<kbd>9</kbd> machines · <kbd>H</kbd> home · <kbd>Esc</kbd> close</p>
+  </div>
+</div>
+
+<div id="boot"><div class="boot-card"><svg viewBox="0 0 512 512" width="44" height="44" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#0f1b2d"/><path d="M206 412 V218 a72 72 0 0 1 144 0 V412" fill="none" stroke="#e8eef6" stroke-width="36" stroke-linecap="round"/><polyline points="56,312 96,312 128,240 160,240 190,312 388,312 414,338 462,282" fill="none" stroke="#3ddc97" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/></svg><div><b>Tracegate</b><span id="boot-msg">starting the shift…</span></div></div></div>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

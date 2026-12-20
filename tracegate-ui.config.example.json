@@ -1,0 +1,17 @@
+{
+  "devRoot": "~/dev",
+  "port": 4777,
+  "extraRepos": [],
+  "rfcRepos": [],
+  "maxRepos": 16,
+  "repoActiveDays": 3,
+  "lostAfterHours": 72,
+  "fleetRepos": [],
+  "family": null,
+  "repoAliases": {},
+  "hosts": { "aliases": {} },
+  "tracegate": null,
+  "allowSend": false,
+  "sender": "tracegate-ui",
+  "plugins": []
+}
