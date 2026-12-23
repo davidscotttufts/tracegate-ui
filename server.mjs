@@ -28,7 +28,9 @@ function loadConfig() {
   const user = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const home = (p) => (p && p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
   const devRoot = home(user.devRoot) || process.env.TRACEGATE_UI_DEV_ROOT || path.join(os.homedir(), 'dev');
+  // Keys the core doesn't know are kept for plugins (api.config), so a plugin's settings live in the same file.
   return {
+    ...user,
     file,
     configDir: file ? path.dirname(file) : process.cwd(),
     devRoot,
@@ -58,8 +60,9 @@ const history = createHistory({ scoreJams });
 const guard = createGuard(config.port);
 let busRoot = null; // a project whose tracegate.config.json names the bus: where notes are sent from
 const sendState = () => ({
-  enabled: !!(config.allowSend && busRoot),
-  reason: !config.allowSend ? 'sending is off ("allowSend": true in tracegate-ui.config.json turns it on)' : !busRoot ? 'no project here has a tracegate bus' : null,
+  enabled: !!(config.allowSend && (collector.sender || busRoot)),
+  via: collector.sender ? collector.sender.label : busRoot ? 'tracegate bus' : null,
+  reason: !config.allowSend ? 'sending is off ("allowSend": true in tracegate-ui.config.json turns it on)' : !(collector.sender || busRoot) ? 'no project here has a tracegate bus' : null,
   from: `${config.sender}@${collector.host}`,
 });
 setInterval(async () => { busRoot = (await busRoots(collector.repoRoots?.() || []))[0]?.root || null; }, 60000).unref();
@@ -124,7 +127,9 @@ const server = http.createServer(async (req, res) => {
     const known = [...snap.agents.map((a) => a.name), ...(snap.releaseManagers || []).map((r) => r.name)];
     const c = checkNote(body, { knownRecipients: known });
     if (!c.ok) return json(res, 400, { error: c.error });
-    const r = await sendNote({ root: busRoot, config, note: c.note, dryRun: !!body.dryRun });
+    let r;
+    try { r = collector.sender ? await collector.sender.fn({ note: c.note, dryRun: !!body.dryRun }) : await sendNote({ root: busRoot, config, note: c.note, dryRun: !!body.dryRun }); }
+    catch (e) { r = { ok: false, message: String(e.message).slice(0, 200) }; }
     console.log(`Tracegate UI: ${r.dryRun ? 'dry-run' : r.ok ? 'sent' : 'NOT sent'} note to ${c.note.to} re ${c.note.re}${r.message ? ' · ' + r.message : ''}`);
     if (r.ok && !r.dryRun) setTimeout(() => collector.refresh('bus'), 1500);
     return json(res, r.ok ? 200 : 502, r);
