@@ -431,3 +431,37 @@ test('attestations: tracegate verify output shapes into what the repo card shows
   assert.deepEqual([none.verified, none.why[0], none.lanes.length], [false, 'no attestation on this commit', 0]);
   assert.equal(shapeVerify(null), null);
 });
+
+test('tracegate broker shows as the heavy slot; trains as release-gate slots', async () => {
+  const { heavyFromBroker, slotsFromTrains } = await import('../collector/tracegate.mjs');
+  const now = Date.parse('2026-12-23T12:00:00Z');
+  assert.equal(heavyFromBroker(null), null);
+  const h = heavyFromBroker({ capacity: 8, used: 5, limit: { pressure: 'warn' }, running: [
+    { id: 'b', class: 'gate', label: 'api gate', tokens: 4, grantedAt: '2026-12-23T11:50:00Z' },
+    { id: 'a', class: 'build', label: 'web build', tokens: 1, grantedAt: '2026-12-23T11:30:00Z' },
+    { id: 'o', class: 'gate', observe: true, grantedAt: '2026-12-23T11:00:00Z' },
+  ], queued: [{ id: 'q', class: 'e2e', label: 'e2e', enqueuedAt: '2026-12-23T11:55:00Z', priority: 1 }] }, now);
+  assert.deepEqual([h.source, h.slot.owner, h.others.length, h.waiting[0].label, h.waiting[0].priority, h.pressure], ['tracegate', 'web build', 1, 'e2e', true, 'warn']);
+  assert.equal(heavyFromBroker({ capacity: 8, used: 0, running: [], queued: [] }).slot, null);
+  const s = slotsFromTrains([{ name: 'api', train: { queued: [{ pr: '12', sha: 'abc', target: 'main', at: '2026-12-23T11:59:00Z' }], recent: [
+    { at: '2026-12-23T11:00:00Z', event: 'merged', pr: '10', sha: 'deadbeef' }, { at: '2026-12-23T11:10:00Z', event: 'rejected', pr: '11', note: 'unit red' },
+  ] } }, { name: 'x' }], now);
+  assert.deepEqual(s.map((x) => [x.prs, x.state]), [['#10', 'green'], ['#11', 'red'], ['#12', 'waiting']]);
+  assert.equal(s[1].status, 'rejected: unit red');
+});
+
+test('plugins can replace how notes are sent', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { createCollector } = await import('../collector/index.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgui-send-'));
+  fs.writeFileSync(path.join(dir, 'sender.mjs'), "export default (api) => api.setSender(async ({ note, dryRun }) => ({ ok: true, dryRun, message: `to ${note.to}` }), { label: 'test bus' });");
+  const c = createCollector({ devRoot: dir, plugins: ['sender.mjs'], configDir: dir, extraRepos: [], rfcRepos: [] });
+  assert.equal(c.sender, null);
+  await c.setupPlugins();
+  assert.equal(c.sender.label, 'test bus');
+  const r = await c.sender.fn({ note: { to: 'a', re: 'x', text: 'hi' }, dryRun: true });
+  assert.deepEqual([r.ok, r.dryRun, r.message], [true, true, 'to a']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

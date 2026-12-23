@@ -65,7 +65,7 @@ own `gh` login and tracegate config. No telemetry.
 | GitHub PRs | `gh pr list` (open + merged today) with the CI check rollup and mergeability | 2 min |
 | GitHub fleet | one batched GraphQL query per 12 repos: issues, releases, deployments, security alerts, `VERSION`, workflows; then GitHub Actions runs (failure streaks, runs stuck in the queue) | 10 min |
 | Release bus | `tracegate bus status --json` in each project whose `tracegate.config.json` names a `bus` (`gs://…` or a shared directory) | 1 min |
-| Tracegate fleet | `tracegate fleet status --json` (schema `tracegate.fleet/v1`): each project's lanes, misses, red runs, merge train and the broker's tokens | 2 min |
+| Tracegate fleet | `tracegate fleet status --json` (schema `tracegate.fleet/v1`): each project's lanes, misses, red runs, merge train (shown at the release gate) and the broker's tokens (shown as the heavy slot) | 2 min |
 | Attestations | `tracegate verify origin/<default> --json`, and `git ls-remote origin refs/notes/tracegate` | 10 min |
 | ADRs/RFCs | `docs/adr`, `RFCS/`, `docs/rfcs`: the `Status` line, plus one `git log` for last-touched | 10 min |
 
@@ -100,9 +100,24 @@ export default function setup(api) {
 }
 ```
 
-`api` gives `host`, `data`, `config`, `repoRoots()`, `rootOf(dir)`, `addFeed(name, { every, label }, fn)`
-and `decorate(fn)`. A plugin that fails to load shows as an offline feed, never stops the server. Plugins
-run with the server's rights: load only code you trust.
+`api` gives:
+
+| | |
+|---|---|
+| `host`, `data`, `config` | this machine, the collector's data (fill `data.queue`, `data.machine`, `data.bus`), and the whole config file, so a plugin's own settings live beside the core's |
+| `repoRoots()`, `rootOf(dir)` | the repositories on the floor |
+| `addFeed(name, { every, label }, fn)` | a feed of your own; a built-in name (`bus`, `git`, …) replaces that feed |
+| `builtin(name)` | the built-in feed you are replacing, to call first and extend: a plugin can add a second bus without losing tracegate's |
+| `decorate(fn)` | change each snapshot: agents that listen, who relays notes, extra machines or alarms |
+| `setSender(fn, { label })` | how the page's notes are sent, when not with `tracegate bus note`: `fn({ note, dryRun })` |
+
+A plugin that fails to load shows as an offline feed, never stops the server. Plugins run with the
+server's rights: load only code you trust.
+
+What the floor shows from plugin data, when there is some: `data.queue` (`{ log, slots, coordinator }`)
+fills the release gate and its ledger; `data.machine` (`{ heavy, waiting, recent, trainLocks, status }`)
+replaces the broker as the heavy slot and adds each session's status file; `snap.releaseManagers` and
+`snap.relays` (from `decorate`) route and track notes passed on by a machine's coordinator.
 
 ## Sending to agents
 
@@ -148,7 +163,7 @@ Apache-2.0 (see [LICENSE](LICENSE)). Bundled third-party content keeps its own l
 | **GitHub International** | The terminal: a glass hall under a wave roof. Landside, one baggage carousel per repo, where its open PRs ride round as suitcases (green ok, purple conflict, red failing, grey draft, brown unattended bot bump). Airside, jet bridges over a concrete apron, and each repo's dolly loaded with the bags that merged today, lying flat and stacked; a tug pulls a dolly train along the service road to the first train boarding at a gate. A merge lifts a bag over the roof onto its dolly. |
 | **Lost & found** | (The lost luggage office on the islands, at the terminal's east end: their bags on its shelves.) PRs nobody holds: no session or subagent on the branch, no worktree, no bus or queue mention in a day. |
 | **Release gate** | Runway 09. A release train is an airliner, its tail amber for a gate and blue for a deploy, with a roundel down each side per PR (red if it broke the gate, green if it merged). The batch in the gate **holds short** of the runway at the red stop bar, engines running, strobes and landing light on; a stale lease holds it there dark, with amber hazard lights. Waiting trains board at the terminal's **gates**, nose-in at a jet bridge, a belt loader still putting bags in each (more trains than gates queue on the taxiway). When a gate or deploy goes through, the airliner lines up, rolls down the runway, rotates and climbs out east, and once it is on the runway the next train pushes back from its gate and taxis out to the hold point; today's departures leave contrails in the sky toward the **production** sign at the runway's end, which shows the live commit. Red trains are towed to the **remote stands** by the hangar, the roundel of each PR that broke it glowing red. The **departures board** lists what is next to go, boarding, departed and cancelled. Approach lights run in toward each threshold; the windsock turns. Click any of it for the **deployment queue**. `?launchtest` sends one down the runway to see it. |
-| **Heavy slot** | When a plugin reports one: the fuel farm by the runway, this machine's one-at-a-time heavy job, its tank glowing while held, with its waiting line; red if the holder died. Merge-train locks alongside. |
+| **Heavy slot** | tracegate-ci's broker (or a plugin's own lock): the fuel farm by the runway, the longest-running job holding capacity, its tank glowing while held, with its waiting line; red if the holder died. Merge-train locks alongside. |
 | **Family pipes** | Pipes from the platform repo to each product carrying its `VERSION`: teal when current, amber when a release behind. |
 | **Design office** | Open ADRs and RFCs on a blueprint wall by status; stuck cards dim, blocked cards flash. |
 | **Timeline** | The last 24 hours as a histogram under the ticker. `R` or click it to replay the day at 60–1200×: effects fire, robots take their recorded states, the ticker follows the playhead. |
@@ -173,7 +188,7 @@ all: the scene is put away and stops rendering until you go back to Islands or t
 **Machines** (each computer and its sessions, coloured by state), **Pull requests** (open PRs by health,
 per repo, and the ones that need a hand), **Release queue** (the coordinator, production, what is on the
 bus and the ledger's slots), **Tracegate** (the tracegate-ci fleet, when it is installed), **Sessions**,
-**CI & fleet** (each GitHub repo's Actions, version and security alerts), the **Heavy slot** (when a plugin reports one) and who waits
+**CI & fleet** (each GitHub repo's Actions, version and security alerts), the **Heavy slot** (the broker's grants and queue) and who waits
 for it, **Design docs** (ADRs and RFCs by status, the blocked and stuck ones), **Merged today**,
 **Worktrees** and **Feeds**. Every row opens the same inspector as the 3D views, and the explorer, the
 "Needs you" panel, ⌘K and the ticker stay where they are. Walking and the tour are 3D only.

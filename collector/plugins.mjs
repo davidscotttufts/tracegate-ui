@@ -9,7 +9,9 @@
 //     api.decorate((snap, { data, config, host }) => { snap.machines.push(...); });
 //   }
 //
-// api: { host, data, config, repoRoots(), rootOf(dir), addFeed(name, { every, label }, fn), decorate(fn) }.
+// api: { host, data, config, repoRoots(), rootOf(dir), addFeed(name, { every, label }, fn), decorate(fn),
+//        builtin(name), setSender(fn, { label }) }: builtin returns the built-in feed a plugin replaces, so it
+//        can extend it; setSender replaces how the page's notes are sent (fn({ note, dryRun })).
 // A feed named like a built-in one ("bus") replaces it. Plugins run with this program's rights on your
 // machine: load only code you trust.
 import path from 'node:path';

@@ -89,7 +89,8 @@ function heavy(s) {
   const body = `<div class="db-kv">
       <span>Holder</span><b>${slot?.owner ? `${esc(R.text(slot.owner))}${slot.alive === false ? ' <em class="bad">(dead)</em>' : ''}` : 'free'}</b>
       <span>Since</span><b>${slot?.startedAt ? ago(slot.startedAt) : '—'}</b>
-      <span>Waiting</span><b>${(h.waiting || []).length}</b></div>
+      <span>Waiting</span><b>${(h.waiting || []).length}</b>${h.source === 'tracegate' ? `
+      <span>Broker</span><b>${h.used ?? 0} / ${h.capacity ?? '?'} tokens${h.pressure && h.pressure !== 'ok' ? ` · ${esc(h.pressure)}` : ''}</b>` : ''}</div>
     ${(h.waiting || []).length ? `<div class="db-list">${h.waiting.slice(0, 8).map((w) => row({ type: 'heavy', id: 'slot' }, `${dot(0xf5b324)}<span class="db-grow">${esc(R.text(w.label || w.owner || ''))}</span><time>${ago(w.since)}</time>`)).join('')}</div>` : ''}
     ${(h.trainLocks || []).length ? `<h4>Merge-train locks</h4><div class="db-list">${h.trainLocks.map((l) => row({ type: 'heavy', id: 'slot' }, `${dot(l.alive === false ? 0xff4d4f : 0x4ade80)}<b>${esc(R.repo(short(l.repo)))}</b><span class="db-grow">${esc(R.text(String(l.prs || '')))}</span>`)).join('')}</div>` : ''}`;
   return card('heavy', 'Heavy slot', slot?.owner ? 'busy' : 'free', body, { tone: slot?.alive === false ? 'alert' : '' });

@@ -11,7 +11,7 @@ import { discoverRepos, collectRepo, repoRootOf } from './git.mjs';
 import { collectDocs } from './docs.mjs';
 import { collectGithub } from './github.mjs';
 import { collectFleet } from './fleet.mjs';
-import { collectTracegate } from './tracegate.mjs';
+import { collectTracegate, heavyFromBroker, slotsFromTrains } from './tracegate.mjs';
 import { collectAttestations } from './attest.mjs';
 import { collectBus, normalizeHost, configureHosts } from './bus.mjs';
 import { loadPlugins } from './plugins.mjs';
@@ -137,6 +137,7 @@ export function createCollector(config) {
   // Plugins (config "plugins": module paths) add feeds of their own or replace a built-in one, and
   // may decorate each snapshot. A plugin that fails to load is reported as an offline feed.
   const decorators = [];
+  const builtins = { ...tasks };
   const api = {
     host, data, config,
     repoRoots: () => repoRoots,
@@ -148,21 +149,38 @@ export function createCollector(config) {
       status[name] = { ok: null, at: null, ms: null, reason: null, label };
     },
     decorate(fn) { decorators.push(fn); },
+    // The built-in feed a plugin is replacing, so it can extend it rather than lose it: call it, then
+    // read what it put in api.data.
+    builtin(name) { const fn = builtins[name]; return fn ? () => fn() : null; },
+    // How notes are sent, when not with `tracegate bus note`: fn({ note: { to, re, text }, dryRun })
+    // resolves to { ok, dryRun, command?, message? }. The page's guard and checkNote still run first.
+    setSender(fn, { label = 'plugin' } = {}) {
+      if (typeof fn !== 'function') throw new Error('setSender: a function');
+      sender = { fn, label };
+    },
   };
+  let sender = null;
+  let pluginsDone = false;
 
   let ticks = {};
   return {
     host,
     status,
     repoRoots: () => repoRoots,
+    get sender() { return sender; },
     refresh(name) { return ticks[name]?.(); },
     get version() { return version; },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    async start() {
+    async setupPlugins() {
+      if (pluginsDone) return;
+      pluginsDone = true;
       for (const p of await loadPlugins(config.plugins || [], config.configDir)) {
         if (p.error) { status[`plugin:${p.name}`] = { ok: false, at: Date.now(), ms: 0, reason: p.error, label: `Plugin ${p.name}` }; continue; }
         try { await p.setup(api); } catch (e) { status[`plugin:${p.name}`] = { ok: false, at: Date.now(), ms: 0, reason: clip(e.message, 160), label: `Plugin ${p.name}` }; }
       }
+    },
+    async start() {
+      await this.setupPlugins();
       // Order matters on first run: sessions tell git which repos matter; git tells GitHub and docs.
       ticks = Object.fromEntries(Object.keys(feeds).map((k) => [k, schedule(k)]));
       await ticks.sessions();
@@ -375,11 +393,11 @@ export function buildSnapshot({ host, data, status, config }) {
     family,
     fleet: (data.fleet || []).filter((f) => !repoOut.some((r) => r.slug === f.slug)),
     tracegate: data.tracegate,
-    heavy: data.machine ? { slot: data.machine.heavy, waiting: data.machine.waiting, recent: data.machine.recent, trainLocks: data.machine.trainLocks } : null,
+    heavy: data.machine ? { source: 'plugin', slot: data.machine.heavy, waiting: data.machine.waiting, recent: data.machine.recent, trainLocks: data.machine.trainLocks } : heavyFromBroker(data.tracegate?.broker, now),
     prs,
     merged,
     docs,
-    queue: { slots: [...(data.queue.slots || []), ...runs.map((r) => ({
+    queue: { slots: [...(data.queue.slots || []), ...slotsFromTrains(data.tracegate?.projects, now), ...runs.map((r) => ({
       id: r.id, num: new Date(r.startedAt).toISOString().slice(11, 16), kind: r.kind, owner: prettyHost(r.host), host: r.host, at: r.startedAt,
       prs: (r.refs.length ? r.refs.map((x) => x.split('/').pop()) : r.prs.map((n) => `#${n}`)).join(' '),
       status: r.state === 'running' ? `running ${Math.round((Date.now() - r.startedAt) / MIN)} min` : r.state === 'lost' ? 'no result reported' : [r.result, r.red?.length ? `red ${r.red.map((n) => `#${n}`).join(' ')}` : '', r.merged?.length ? `merged ${r.merged.length}` : '', r.revision].filter(Boolean).join(' · '),
@@ -473,7 +491,8 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
       { group: `tracegate-${a.kind}`, groupTitle: `Tracegate: {n} projects ${a.kind.replace(/-/g, ' ')}`, groupTarget: { type: 'feed', id: 'tracegate' } });
   }
   // This machine: the heavy slot and merge-train locks.
-  const hv = data.machine;
+  const hb = data.machine ? null : heavyFromBroker(data.tracegate?.broker, now);
+  const hv = data.machine || (hb && { heavy: hb.slot, waiting: hb.waiting, trainLocks: [] });
   if (hv?.heavy && hv.heavy.alive === false) add('critical', 'heavy-dead', `Heavy slot held by a dead process`, `${hv.heavy.owner} (pid ${hv.heavy.pid}) is gone but still owns the slot; ${hv.waiting.length} waiting`, { type: 'heavy', id: 'slot' });
   for (const w of hv?.waiting || []) {
     if (now - w.since > HOUR) add('warn', 'heavy-starving', `${w.label} waiting ${Math.round((now - w.since) / MIN)} min for the heavy slot`, `Held by ${hv.heavy?.owner || '?'} for ${hv.heavy?.startedAt ? Math.round((now - hv.heavy.startedAt) / MIN) : '?'} min`, { type: 'heavy', id: 'slot' }, { group: 'heavy-wait', groupTitle: '{n} jobs waiting over an hour for the heavy slot', groupTarget: { type: 'heavy', id: 'slot' } });
