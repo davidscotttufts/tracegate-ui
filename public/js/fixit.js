@@ -18,13 +18,15 @@ function prLine(p) {
 }
 
 function prTask(p) {
-  const verb = { unattended: 'Review this dependency bump:', conflict: 'Resolve the merge conflicts on', red: 'Get CI green on', lost: 'Adopt this PR nobody owns:' }[p.health] || 'Take a look at';
+  const kind = p.readyWaiting ? 'ready' : p.health;
+  const verb = { unattended: 'Review this dependency bump:', conflict: 'Resolve the merge conflicts on', red: 'Get CI green on', lost: 'Adopt this PR nobody owns:', ready: 'Merge this green PR, or say why not:' }[kind] || 'Take a look at';
   const how = {
     unattended: 'Read the changelog for breaking changes, run the tests against it, then put it through the normal release queue or close it with a one-line reason.',
     conflict: 'Check it out in a fresh worktree, rebase on the default branch, resolve the conflicts, run the gate, and post READY on the bus.',
     red: 'Find the first real failure in the checks (not the summary line), fix it on the branch, and re-run.',
     lost: 'Check it out in a fresh worktree, rebase on the default branch, and decide: finish it and queue it, or recommend closing it with a reason.',
-  }[p.health] || 'Tell me what state it is in and what it needs.';
+    ready: `Its checks pass, it has no conflicts, and it has waited ${Math.round(p.idleH)} h. If it is yours to merge, take it through the normal merge path now (at its tested head); if not, tell whoever merges, or say what is holding it.`,
+  }[kind] || 'Tell me what state it is in and what it needs.';
   return {
     re: prRef(p),
     title: `${verb} ${prRef(p)}`,

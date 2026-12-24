@@ -4,6 +4,7 @@
 // The bus records leases (what each machine is gating, training or deploying right now) and events
 // (starts, results, notes), and names other computers and the agents on them.
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { runDetailed, clip } from './util.mjs';
 import { tracegateCommand } from './tracegate.mjs';
@@ -16,7 +17,7 @@ export function splitAddress(s) {
 }
 
 // Which machine is which. Names come from the config's "hosts.aliases" ({ "laptop": "my-laptop-hostname" }):
-// what notes and people call a machine (any case) -> its hostname. A "<name>.local" is <name>.
+// what notes and people call a machine (any case) -> its hostname. A domain suffix is dropped ("name.lan" is "name").
 let HOSTS = { aliases: new Map() };
 export function configureHosts(h = {}) {
   HOSTS = { aliases: new Map(Object.entries(h.aliases || {}).map(([k, v]) => [k.toLowerCase(), v])) };
@@ -25,8 +26,20 @@ export function configureHosts(h = {}) {
 
 export function normalizeHost(h) {
   if (!h) return null;
-  const s = String(h).trim().replace(/\.local$/i, '');
-  return HOSTS.aliases.get(s.toLowerCase()) || s;
+  const full = String(h).trim();
+  // A network's domain is not part of the machine's name ("name.local", "name.attlocal.net",
+  // "name.lan"): keep the first label. An IP address stays whole. An alias may name either form.
+  const s = /^\d+(\.\d+){3}$/.test(full) || full.includes(':') ? full : full.split('.')[0];
+  return HOSTS.aliases.get(full.toLowerCase()) || HOSTS.aliases.get(s.toLowerCase()) || s;
+}
+
+/** This machine's name: on macOS the LocalHostName (set by the user, not by the network), else the OS's. */
+export function localHostName({ platform = process.platform, run = null } = {}) {
+  if (platform !== 'darwin') return null;
+  try {
+    const out = run ? run() : execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return String(out).trim() || null;
+  } catch { return null; }
 }
 
 /** tracegate-ci's bus leases as the floor's queue ({ active: [...] }). */

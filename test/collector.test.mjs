@@ -465,3 +465,26 @@ test('plugins can replace how notes are sent', async () => {
   assert.deepEqual([r.ok, r.dryRun, r.message], [true, true, 'to a']);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('hosts: a network domain is not part of a machine name; IPs and aliases are kept', async () => {
+  const { normalizeHost, configureHosts, localHostName } = await import('../collector/bus.mjs');
+  configureHosts({ aliases: { 'box.attlocal.net': 'build-box', laptop: 'dev-laptop' } });
+  assert.equal(normalizeHost('studio.attlocal.net'), 'studio');
+  assert.equal(normalizeHost('studio.local'), 'studio');
+  assert.equal(normalizeHost('box.attlocal.net'), 'build-box', 'an alias may name the full form');
+  assert.equal(normalizeHost('LAPTOP.lan'), 'dev-laptop', 'or the short form, any case');
+  assert.equal(normalizeHost('10.0.0.5'), '10.0.0.5');
+  assert.equal(localHostName({ platform: 'linux' }), null);
+  assert.equal(localHostName({ platform: 'darwin', run: () => 'Studio\n' }), 'Studio');
+  assert.equal(localHostName({ platform: 'darwin', run: () => { throw new Error('unset'); } }), null);
+  configureHosts({});
+});
+
+test('a green PR nobody has moved gets a merge brief', async () => {
+  const { taskFor } = await import('../public/js/fixit.js');
+  const p = { id: 'o/r#7', repo: 'o/r', number: 7, title: 'feat: x', branch: 'feat/x', health: 'ok', ci: 'pass', mergeable: 'MERGEABLE', idleH: 9, readyWaiting: true };
+  const t = taskFor({ type: 'pr', id: 'o/r#7' }, { prs: [p], repos: [], agents: [], docs: [], queue: { slots: [], active: [] }, feeds: {}, alarms: [] });
+  assert.match(t.title, /Merge this green PR/);
+  assert.match(t.text, /waited 9 h/);
+  assert.equal(t.close, null);
+});
