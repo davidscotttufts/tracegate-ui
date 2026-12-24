@@ -43,10 +43,11 @@ Everything has a default, so no config file is fine. When you want one, it is th
 | `extraRepos`, `rfcRepos` | `[]` | repos (relative to `devRoot`) to include even when quiet |
 | `maxRepos` | 16 | the most repos on the floor |
 | `lostAfterHours` | 72 | when an untracked PR counts as lost |
+| `readyWaitHours` | 4 | when a green, mergeable PR nobody has moved raises a "waiting to merge" alarm |
 | `fleetRepos` | `[]` | GitHub repos (`owner/name`) to watch without a checkout here |
 | `family` | `null` | `{ "upstream": "org/platform", "members": ["org/product"] }`: products that carry a platform's `VERSION` |
 | `repoAliases` | `{}` | what people call a repo in bus notes, to its name: `{ "web": "web-app" }` |
-| `hosts.aliases` | `{}` | what bus notes call a machine, to its hostname |
+| `hosts.aliases` | `{}` | what bus notes call a machine, to its hostname. A network domain (`name.lan`) is dropped first; on macOS this machine's own name is its LocalHostName |
 | `tracegate` | `tracegate` | the tracegate CLI, or a path to its `cli.mjs` |
 | `allowSend` | `false` | let the page post notes to agents on the release bus (below) |
 | `plugins` | `[]` | your own feeds (below) |

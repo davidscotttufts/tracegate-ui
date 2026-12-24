@@ -13,7 +13,7 @@ import { collectGithub } from './github.mjs';
 import { collectFleet } from './fleet.mjs';
 import { collectTracegate, heavyFromBroker, slotsFromTrains } from './tracegate.mjs';
 import { collectAttestations } from './attest.mjs';
-import { collectBus, normalizeHost, configureHosts } from './bus.mjs';
+import { collectBus, normalizeHost, localHostName, configureHosts } from './bus.mjs';
 import { loadPlugins } from './plugins.mjs';
 
 // Names that mean a non-Claude agent when they appear in a note. Common words ("cursor") are left out:
@@ -22,7 +22,7 @@ const EXTERNAL_AGENTS = ['devin', 'codex', 'jules'];
 
 export function createCollector(config) {
   configureHosts(config.hosts);
-  const host = normalizeHost(config.host || os.hostname().replace(/\.local$/, ''));
+  const host = normalizeHost(config.host || localHostName() || os.hostname());
   const feeds = {
     sessions: { every: 3000, label: 'Claude sessions' },
     git: { every: 30000, label: 'Git worktrees' },
@@ -310,7 +310,9 @@ export function buildSnapshot({ host, data, status, config }) {
       // A bot's PR was never anyone's work to lose: it is an unattended dependency bump.
       if (!p.draft && idleH > (config.lostAfterHours || 72) && !tracked) health = bot ? 'unattended' : 'lost';
       const ownerHint = owner ? null : /^claude\//.test(p.branch) ? 'a Claude cloud session (claude/ branch)' : /^codex\//.test(p.branch) ? 'Codex (codex/ branch)' : /^rescue\//.test(p.branch) ? 'a rescue runbook (rescue/ branch)' : /^dependabot\//.test(p.branch) ? 'Dependabot' : null;
-      prs.push({ ...p, worktree: wt?.path || null, owner, ownerHint, lastMention, idleH: Math.round(idleH * 10) / 10, tracked, health });
+      // Green, mergeable, not a draft, and nobody has touched it for hours: it is waiting on whoever merges.
+      const readyWaiting = health === 'ok' && !p.draft && p.ci === 'pass' && p.mergeable === 'MERGEABLE' && idleH >= (config.readyWaitHours ?? 4);
+      prs.push({ ...p, worktree: wt?.path || null, owner, ownerHint, lastMention, idleH: Math.round(idleH * 10) / 10, tracked, health, readyWaiting });
     }
     merged.push(...g.merged);
   }
@@ -434,6 +436,8 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
     else if (p.health === 'conflict' && p.idleH > 6) add('warn', 'conflict', `${rname}#${p.number} has conflicts`, `${p.title} · idle ${Math.round(p.idleH)} h`, { type: 'pr', id: p.id },
       { group: `conflict:${p.repo}`, groupTitle: `{n} PRs with merge conflicts in ${rname}`, groupTarget: { type: 'repo-prs', id: p.repo } });
     else if (p.health === 'red' && p.idleH > 6) add('warn', 'red-ci', `PR #${p.number} red for ${Math.round(p.idleH)} h`, p.title, { type: 'pr', id: p.id });
+    else if (p.readyWaiting) add('warn', 'ready-wait', `${rname}#${p.number} green, waiting ${Math.round(p.idleH)} h to merge`, `${p.title} · checks pass, no conflicts, nobody has moved it`, { type: 'pr', id: p.id },
+      { group: `ready:${p.repo}`, groupTitle: `{n} green PRs waiting to merge in ${rname}`, groupTarget: { type: 'repo-prs', id: p.repo } });
   }
   for (const d of docs) {
     if (!d.stuck) continue;

@@ -6,6 +6,7 @@
   "maxRepos": 16,
   "repoActiveDays": 3,
   "lostAfterHours": 72,
+  "readyWaitHours": 4,
   "fleetRepos": [],
   "family": null,
   "repoAliases": {},
