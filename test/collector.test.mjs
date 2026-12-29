@@ -488,3 +488,21 @@ test('a green PR nobody has moved gets a merge brief', async () => {
   assert.match(t.text, /waited 9 h/);
   assert.equal(t.close, null);
 });
+
+test('github: PR limits come from config, and a reached cap is reported, not silent', async () => {
+  const { collectGithub, DEFAULT_OPEN_LIMIT } = await import('../collector/github.mjs');
+  const asked = [];
+  const pr = (n) => ({ number: n, title: 't', headRefName: 'b', author: { login: 'a' }, createdAt: '2026-12-28T00:00:00Z', updatedAt: '2026-12-28T00:00:00Z', mergedAt: '2026-12-28T00:00:00Z', statusCheckRollup: [], labels: [] });
+  const run = async (args) => { asked.push(args); const lim = Number(args[args.indexOf('--limit') + 1]); return Array.from({ length: Math.min(lim, 3) }, (_, i) => pr(i + 1)); };
+  let r = await collectGithub(['o/app'], { run });
+  assert.ok(asked.every((a) => a[a.indexOf('--limit') + 1] === String(DEFAULT_OPEN_LIMIT)), 'defaults ask for 1000, not 100/25');
+  assert.equal(r.repos[0].open.length, 3);
+  assert.deepEqual(r.repos[0].capped, { open: false, merged: false });
+  assert.equal(r.reason, undefined);
+  asked.length = 0;
+  r = await collectGithub(['o/app'], { run, openLimit: 2, mergedLimit: 3 });
+  assert.equal(asked[0][asked[0].indexOf('--limit') + 1], '2');
+  assert.deepEqual(r.repos[0].capped, { open: true, merged: true });
+  assert.match(r.reason, /o\/app: showing the first 2 open PRs/);
+  assert.ok(r.ok, 'a reached cap is a warning, not an outage');
+});

@@ -11,6 +11,7 @@
   "family": null,
   "repoAliases": {},
   "hosts": { "aliases": {} },
+  "github": { "openLimit": 1000, "mergedLimit": 1000 },
   "tracegate": null,
   "allowSend": false,
   "sender": "tracegate-ui",

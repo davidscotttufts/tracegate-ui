@@ -27,17 +27,33 @@ async function gh(args) {
   return JSON.parse(r.out || '[]');
 }
 
-export async function collectGithub(slugs) {
+// How many PRs to ask GitHub for, per repo. The first release asked for 100 open and 25 merged,
+// with no reason recorded; a busy repo had 173 open and 93 merged in a day, so most of its work
+// was silently missing. 1000 open took 5 s for 173 PRs with their check rollups.
+export const DEFAULT_OPEN_LIMIT = 1000;
+export const DEFAULT_MERGED_LIMIT = 1000;
+
+const limitOf = (v, d) => (Number.isInteger(v) && v > 0 ? v : d);
+
+export async function collectGithub(slugs, { openLimit, mergedLimit, run = gh } = {}) {
   const since = new Date(Date.now() - 24 * HOUR).toISOString().slice(0, 10);
+  const nOpen = limitOf(openLimit, DEFAULT_OPEN_LIMIT);
+  const nMerged = limitOf(mergedLimit, DEFAULT_MERGED_LIMIT);
   const errors = [];
+  const capped = [];
   const repos = await pmap(slugs, 3, async (slug) => {
     try {
       const [open, merged] = await Promise.all([
-        gh(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '100', '--json', FIELDS]),
-        gh(['pr', 'list', '-R', slug, '--state', 'merged', '--limit', '25', '--search', `merged:>=${since}`, '--json', 'number,title,headRefName,mergedAt,author,url']),
+        run(['pr', 'list', '-R', slug, '--state', 'open', '--limit', String(nOpen), '--json', FIELDS]),
+        run(['pr', 'list', '-R', slug, '--state', 'merged', '--limit', String(nMerged), '--search', `merged:>=${since}`, '--json', 'number,title,headRefName,mergedAt,author,url']),
       ]);
+      // A full page means there may be more: say so rather than cut silently.
+      const cap = { open: open.length >= nOpen, merged: merged.length >= nMerged };
+      if (cap.open) capped.push(`${slug}: showing the first ${nOpen} open PRs (github.openLimit)`);
+      if (cap.merged) capped.push(`${slug}: showing ${nMerged} PRs merged today (github.mergedLimit)`);
       return {
         slug,
+        capped: cap,
         open: open.map((p) => {
           const { ci, checks, gates } = ciOf(p.statusCheckRollup);
           return {
@@ -67,5 +83,5 @@ export async function collectGithub(slugs) {
       return { slug, open: [], merged: [], error: e.message };
     }
   });
-  return { ok: errors.length < slugs.length, reason: errors.join('; ') || undefined, repos };
+  return { ok: errors.length < slugs.length, reason: [...errors, ...capped].join('; ') || undefined, repos };
 }
