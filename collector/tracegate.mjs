@@ -22,7 +22,7 @@ export function shapeFleet(j) {
   return {
     generatedAt: Date.parse(j.generatedAt) || Date.now(),
     tool: j.tool || null,
-    broker: j.broker ? { version: j.broker.version, capacity: j.broker.capacity, used: j.broker.used, limit: j.broker.limit, running: (j.broker.running || []).length, queued: j.broker.queued || [] } : null,
+    broker: j.broker ? { version: j.broker.version, capacity: j.broker.capacity, used: j.broker.used, limit: j.broker.limit, running: (j.broker.running || []).length, jobs: (j.broker.running || []).map(({ id, label, class: cls, tokens, grantedAt, repo, nested, observe }) => ({ id, label, class: cls, tokens, grantedAt, repo, nested, observe })), queued: j.broker.queued || [] } : null,
     projects: (j.projects || []).map((p) => ({
       name: p.name, ok: p.ok !== false, error: p.error || null,
       git: p.git ? { branch: p.git.branch, remote: p.git.remote || null } : null,
@@ -58,7 +58,9 @@ export async function collectTracegate(config = {}) {
 export function heavyFromBroker(broker, now = Date.now()) {
   if (!broker) return null;
   const job = (j) => ({ owner: j.label || j.class || j.id, class: j.class || null, tokens: j.tokens ?? null, startedAt: Date.parse(j.grantedAt) || null, pid: null, alive: null, command: j.repo ? `${j.class || 'job'} in ${j.repo}` : (j.class || null) });
-  const running = (broker.running || []).filter((j) => !j.nested && !j.observe).sort((a, b) => (Date.parse(a.grantedAt) || 0) - (Date.parse(b.grantedAt) || 0));
+  // A shaped fleet (shapeFleet) carries the count in `running` and the grants in `jobs`.
+  const grants = Array.isArray(broker.running) ? broker.running : (broker.jobs || []);
+  const running = grants.filter((j) => !j.nested && !j.observe).sort((a, b) => (Date.parse(a.grantedAt) || 0) - (Date.parse(b.grantedAt) || 0));
   return {
     source: 'tracegate',
     capacity: broker.capacity ?? null,
