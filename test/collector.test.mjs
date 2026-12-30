@@ -443,6 +443,11 @@ test('tracegate broker shows as the heavy slot; trains as release-gate slots', a
   ], queued: [{ id: 'q', class: 'e2e', label: 'e2e', enqueuedAt: '2026-12-23T11:55:00Z', priority: 1 }] }, now);
   assert.deepEqual([h.source, h.slot.owner, h.others.length, h.waiting[0].label, h.waiting[0].priority, h.pressure], ['tracegate', 'web build', 1, 'e2e', true, 'warn']);
   assert.equal(heavyFromBroker({ capacity: 8, used: 0, running: [], queued: [] }).slot, null);
+  // The collector passes the SHAPED fleet's broker, whose `running` is a count: the grants ride in `jobs`.
+  const { shapeFleet } = await import('../collector/tracegate.mjs');
+  const shaped = shapeFleet({ schema: 'tracegate.fleet/v1', broker: { capacity: 8, used: 2, running: [{ id: 'g1', label: 'gate', class: 'gate', grantedAt: '2026-12-29T10:00:00Z' }], queued: [] } }).broker;
+  assert.equal(shaped.running, 1);
+  assert.equal(heavyFromBroker(shaped).slot.owner, 'gate');
   const s = slotsFromTrains([{ name: 'api', train: { queued: [{ pr: '12', sha: 'abc', target: 'main', at: '2026-12-23T11:59:00Z' }], recent: [
     { at: '2026-12-23T11:00:00Z', event: 'merged', pr: '10', sha: 'deadbeef' }, { at: '2026-12-23T11:10:00Z', event: 'rejected', pr: '11', note: 'unit red' },
   ] } }, { name: 'x' }], now);
