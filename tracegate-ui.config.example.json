@@ -13,6 +13,7 @@
   "hosts": { "aliases": {} },
   "tracegate": null,
   "allowSend": false,
+  "allowSettings": false,
   "sender": "tracegate-ui",
   "plugins": []
 }

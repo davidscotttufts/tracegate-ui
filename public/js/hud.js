@@ -1,6 +1,7 @@
 // Everything that is HTML: top bar, explorer, andon board, inspector, ticker, tooltips, toasts.
 import { ago, hhmm, esc, hex, STATE_COLOR, HEALTH_COLOR, DOC_COLOR, repoColor } from './palette.js';
 import { R } from './names.js';
+import { deployTargetsHtml, editorChoices, moveUp, changeBody } from './deploytargets.js';
 import { taskFor, recipients, recipientOptions } from './fixit.js';
 import { createMenu } from './menu.js';
 import { createDiffView } from './diffview.js';
@@ -9,6 +10,7 @@ import { groupReds, loadAcks, saveAck, clearAck, isAcked, redBriefs } from './re
 const $ = (s) => document.querySelector(s);
 
 export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onPoint, isWalking, onAck }) {
+  let dtOpen = null; // the deploy-target editor open in the control tower's inspector
   let snap = null;
   let tickerFocus = null; // { t, label }: show only the events about one agent, repo or machine
   const menu = createMenu();
@@ -364,6 +366,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
       const f = snap.feeds?.bus || {};
       html = `<div class="insp-kind">release bus</div><div class="insp-title">Notes between machines</div>
         <div class="insp-sec">Deployment queue</div>${queueHtml({ brief: true })}
+        ${snap.deployTargets || snap.feeds?.deploy?.reason ? `<div class="insp-sec" data-sec="deploy-targets">Deploy targets · which device deploys which project</div><div data-dt-host>${deployTargetsHtml(snap.deployTargets, { R, feed: snap.feeds?.deploy, edit: dispatch?.settings?.() || { enabled: false }, open: dtOpen })}</div>` : ''}
         <div class="row"><button class="insp-link" data-t="${T({ type: 'queue', id: '*' })}">Open the full queue at the release gate →</button></div>
         ${(snap.relays || []).length ? `<div class="insp-sec">Your notes through a release manager</div><div class="mini-list">${[...snap.relays].reverse().slice(0, 8).map(relayRow).join('')}</div>` : ''}
         <div class="insp-sec">Latest notes</div>
@@ -477,6 +480,40 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
     if (kind === 'close') return dispatch.copy(task.close, 'the close command');
     if (kind === 'send') return dispatch.open(task, recipients(snap, task), to);
   }
+
+  // Deploy targets at the control tower: open the editor, reorder, save through the server.
+  const redrawDeploy = () => { const el = $('#inspector-body [data-dt-host]'); if (el) el.innerHTML = deployTargetsHtml(snap.deployTargets, { R, feed: snap.feeds?.deploy, edit: dispatch?.settings?.() || { enabled: false }, open: dtOpen }); };
+  const readEditor = () => {
+    const box = $('#inspector-body .dt-editor');
+    if (!box || !dtOpen) return dtOpen;
+    const on = new Set([...box.querySelectorAll('[data-dt-dev]')].filter((c) => c.checked).map((c) => c.dataset.dtDev));
+    return { ...dtOpen, any: !!box.querySelector('[data-dt-any]')?.checked, devices: dtOpen.devices.map((d) => ({ ...d, on: on.has(d.name) })) };
+  };
+  async function deployClick(e) {
+    const ed = e.target.closest('[data-dt-edit]');
+    if (ed) { dtOpen = editorChoices(snap.deployTargets, ed.dataset.dtEdit); redrawDeploy(); return true; }
+    if (e.target.closest('[data-dt-cancel]')) { dtOpen = null; redrawDeploy(); return true; }
+    if (e.target.closest('[data-dt-any]')) { dtOpen = readEditor(); $('#inspector-body .dt-devices')?.toggleAttribute('hidden', dtOpen.any); return 'native'; }
+    if (e.target.closest('[data-dt-dev]')) return 'native';
+    const up = e.target.closest('[data-dt-up]');
+    if (up) { const reason = $('#inspector-body [data-dt-reason]')?.value || ''; dtOpen = moveUp(readEditor(), up.dataset.dtUp); redrawDeploy(); const r = $('#inspector-body [data-dt-reason]'); if (r) r.value = reason; return true; }
+    const sv = e.target.closest('[data-dt-save]');
+    if (!sv) return false;
+    const body = changeBody(readEditor(), $('#inspector-body [data-dt-reason]')?.value || '');
+    const why = $('#inspector-body .dt-why');
+    if (body.error) { if (why) why.textContent = body.error; return true; }
+    sv.disabled = true; sv.textContent = 'Saving…';
+    const r = await dispatch.deployTarget(body);
+    if (r.ok) { dtOpen = null; toast(`${body.project}: deploy target is now ${body.devices.join(', ')}`, 'good'); redrawDeploy(); }
+    else { sv.disabled = false; sv.textContent = 'Save deploy target'; if (why) why.textContent = r.error || r.message || 'not changed'; }
+    return true;
+  }
+
+  $('#inspector-body').addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-dt-edit],[data-dt-cancel],[data-dt-any],[data-dt-dev],[data-dt-up],[data-dt-save]')) return;
+    e.stopPropagation();
+    await deployClick(e);
+  }, true);
 
   $('#inspector-body').addEventListener('click', (e) => {
     const df = e.target.closest('[data-diff]');

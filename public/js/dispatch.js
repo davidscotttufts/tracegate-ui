@@ -117,5 +117,17 @@ export function createDispatch({ toast }) {
       .then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
   }
 
-  return { configure, copy, open, blocked, refresh, get mode() { return mode; }, get token() { return cfg.token || ''; } };
+  // Pool settings (which device deploys which project). Same token; its own switch on the server.
+  function settings() {
+    if (mode === 'demo') return { enabled: false, reason: 'demo floor: this pool is not real' };
+    if (R.on) return { enabled: false, reason: 'privacy mode is on: turn it off (P) to change settings' };
+    return cfg.settings || { enabled: false, reason: 'this tracegate-ui server has no settings endpoint' };
+  }
+  async function deployTarget(body) {
+    if (!settings().enabled) return { ok: false, error: settings().reason };
+    return fetch('/api/deploy-target', { method: 'POST', headers: { 'content-type': 'application/json', 'x-tracegate-ui-token': cfg.token || '' }, body: JSON.stringify(body) })
+      .then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+  }
+
+  return { configure, copy, open, blocked, refresh, settings, deployTarget, get mode() { return mode; }, get token() { return cfg.token || ''; } };
 }

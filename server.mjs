@@ -13,6 +13,7 @@ import { scoreJams } from './public/js/jam-score.js';
 import { checkNote, createGuard, sendNote } from './collector/send.mjs';
 import { busRoots } from './collector/bus.mjs';
 import { prDiff } from './collector/prdiff.mjs';
+import { checkDeployTarget, setDeployTarget } from './collector/deploytargets.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
@@ -46,6 +47,9 @@ function loadConfig() {
     repoAliases: user.repoAliases || {},
     sender: user.sender || 'tracegate-ui',
     allowSend: user.allowSend ?? false,
+    // Changing pool settings (which device deploys which project). Defaults to allowSend: a machine that
+    // may write to the bus may change the pool, which is the user's rule for every machine in it.
+    allowSettings: user.allowSettings ?? user.allowSend ?? false,
     hosts: user.hosts || {},
     tracegate: user.tracegate || null,
     plugins: user.plugins || [],
@@ -64,6 +68,10 @@ const sendState = () => ({
   via: collector.sender ? collector.sender.label : busRoot ? 'tracegate bus' : null,
   reason: !config.allowSend ? 'sending is off ("allowSend": true in tracegate-ui.config.json turns it on)' : !(collector.sender || busRoot) ? 'no project here has a tracegate bus' : null,
   from: `${config.sender}@${collector.host}`,
+});
+const settingsState = () => ({
+  enabled: !!(config.allowSettings && collector.deployRoot),
+  reason: !config.allowSettings ? 'changing settings is off ("allowSettings": true, or "allowSend": true, in tracegate-ui.config.json turns it on)' : !collector.deployRoot ? 'no project here names a tracegate role store' : null,
 });
 setInterval(async () => { busRoot = (await busRoots(collector.repoRoots?.() || []))[0]?.root || null; }, 60000).unref();
 
@@ -113,7 +121,7 @@ const server = http.createServer(async (req, res) => {
     // Same-origin only: no CORS headers, so another site can't read the token.
     // The host check stops DNS rebinding from reaching the token.
     if (!guard.hostOk(req)) return json(res, 403, {});
-    return json(res, 200, { token: guard.token, send: sendState() });
+    return json(res, 200, { token: guard.token, send: sendState(), settings: settingsState() });
   }
   if (url.pathname === '/api/send') {
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
@@ -132,6 +140,27 @@ const server = http.createServer(async (req, res) => {
     catch (e) { r = { ok: false, message: String(e.message).slice(0, 200) }; }
     console.log(`Tracegate UI: ${r.dryRun ? 'dry-run' : r.ok ? 'sent' : 'NOT sent'} note to ${c.note.to} re ${c.note.re}${r.message ? ' · ' + r.message : ''}`);
     if (r.ok && !r.dryRun) setTimeout(() => collector.refresh('bus'), 1500);
+    return json(res, r.ok ? 200 : 502, r);
+  }
+  if (url.pathname === '/api/deploy-target') {
+    // Change which devices may deploy a project. Same guard as sending (same origin, per-boot token),
+    // its own switch, and only devices the pool already lists as deploy-capable. tracegate itself checks
+    // again, writes by compare-and-swap and records this machine as the one that changed it.
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+    const why = guard.allows(req);
+    if (why) return json(res, 403, { error: `refused: ${why}` });
+    const st = settingsState();
+    if (!st.enabled) return json(res, 409, { error: st.reason });
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch { return json(res, 400, { error: 'bad request' }); }
+    const snap = cached || snapshot();
+    const c = checkDeployTarget(body, { deployDevices: snap.deployTargets?.deployDevices || [] });
+    if (!c.ok) return json(res, 400, { error: c.error });
+    let r;
+    try { r = await setDeployTarget({ root: collector.deployRoot, config, change: c.change, dryRun: !!body.dryRun }); }
+    catch (e) { r = { ok: false, message: String(e.message).slice(0, 200) }; }
+    console.log(`Tracegate UI: ${r.dryRun ? 'dry-run' : r.ok ? 'changed' : 'NOT changed'} deploy target for ${c.change.project} → ${c.change.devices.join(', ')}${r.message ? ' · ' + r.message : ''}`);
+    if (r.ok && !r.dryRun) await Promise.resolve(collector.refresh('deploy')).catch(() => {});
     return json(res, r.ok ? 200 : 502, r);
   }
   if (url.pathname === '/api/refresh') {
