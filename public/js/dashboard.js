@@ -16,6 +16,7 @@
 //   Worktrees       per repo: how many, uncommitted work, what is stale
 import { esc, hex, ago, hhmm, STATE_COLOR, HEALTH_COLOR, DOC_COLOR } from './palette.js';
 import { R } from './names.js';
+import { deployTargetsRows } from './deploytargets.js';
 import { mountMotion } from './motion.js';
 import statCounter from './vendor/brand-film/scenes/stat-counter.mjs';
 import annotatedChart from './vendor/brand-film/scenes/dataviz/annotated-chart.mjs';
@@ -78,6 +79,7 @@ function queue(s) {
       <span>Running now</span><b>${active.length + slots.filter((x) => x.state === 'running').length}</b>
       <span>Waiting</span><b>${slots.filter((x) => x.state === 'queued').length}</b></div>
     ${active.length ? `<h4>On the bus</h4><div class="db-list">${active.map((a) => row({ type: 'queue', id: '*' }, `${dot(0x5aa9ff)}<b>${esc(a.kind || 'gate')}</b><span class="db-muted">${esc(R.host(a.host || ''))}</span><span class="db-grow">${esc((a.prs || []).join(' '))}</span><time>${ago(a.startedAt)}</time>`)).join('')}</div>` : ''}
+    ${s.deployTargets?.projects?.length ? `<h4>Deploy targets</h4><div class="db-list">${deployTargetsRows(s.deployTargets, { R, row, dot })}</div>` : ''}
     <h4>Ledger</h4><div class="db-list">${[...slots].reverse().slice(0, 10).map((x) => row({ type: 'slot', id: x.id }, `${dot(SL[x.state] ?? 0x6b7280)}<b>${esc(x.num)}</b><span class="db-muted">${esc(x.kind)} · ${esc(R.agent(x.owner || ''))}</span><span class="db-grow">${esc(R.text(x.status))}</span>`)).join('') || empty('No slots in the ledger.')}</div>`;
   return card('queue', 'Release queue', `${slots.length} slots`, body, { tone: slots.some((x) => x.state === 'red') ? 'alert' : '' });
 }

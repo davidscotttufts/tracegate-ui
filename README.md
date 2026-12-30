@@ -50,6 +50,7 @@ Everything has a default, so no config file is fine. When you want one, it is th
 | `hosts.aliases` | `{}` | what bus notes call a machine, to its hostname. A network domain (`name.lan`) is dropped first; on macOS this machine's own name is its LocalHostName |
 | `tracegate` | `tracegate` | the tracegate CLI, or a path to its `cli.mjs` |
 | `allowSend` | `false` | let the page post notes to agents on the release bus (below) |
+| `allowSettings` | same as `allowSend` | let the page change pool settings: which device deploys which project (below) |
 | `plugins` | `[]` | your own feeds (below) |
 | `port` | 4777 | also `PORT` |
 
@@ -130,6 +131,24 @@ shaped like a secret. A note asks or tells; it never approves anything. Without 
 The send endpoint takes only same-origin JSON with a per-boot token, and checks the `Host` header against
 DNS rebinding.
 
+## Which device deploys which project
+
+Click the **control tower** (or open the release bus inspector): under **Deploy targets** each project
+shows the devices allowed to deploy it, in order of preference, the device holding its `deployer:<project>`
+role right now (and its epoch), and whether this machine may deploy it; the chips list the devices that run
+gates. The same rows sit in the dashboard's Release queue card. It is read with `tracegate deploy-target
+show --json` from the first project whose `tracegate.config.json` names a role store (`"roles": {"store":
+…}`), and needs a tracegate-ci with the `deploy-target` command.
+
+**Change…** opens an editor: tick the devices that may deploy (the first is preferred; ▲ moves one up) or
+*any deploy-capable device*, give a reason, and save. The page sends it to `tracegate deploy-target set`,
+which checks the devices against the pool, writes by compare-and-swap and records this machine and the
+reason in the pool's audit trail. Any machine that can write the role store may change it; on this page
+it needs `"allowSettings": true` (or `"allowSend": true`), the same-origin token, and privacy mode off.
+A change never stops a running deploy: a device dropped from the list fails its next `role check`, so it
+stops before its traffic shift, and a listed device can claim the role. Changing it is not an approval to
+deploy. A device that still holds a role its target no longer allows shows as an alarm.
+
 ## Privacy and security
 
 - Binds to `127.0.0.1` only. Put it behind your own authenticated proxy if you must reach it from elsewhere.
@@ -159,7 +178,7 @@ Apache-2.0 (see [LICENSE](LICENSE)). Bundled third-party content keeps its own l
 | **Small robots** | Subagents, walking between their parent's bench and the worktree they were given. |
 | **Rack suitcases** | Worktrees, a suitcase lying in each bay of the rack (fuller when there is uncommitted work). Amber = uncommitted work; teal = an agent's worktree touched this hour; white = the main checkout. |
 | **Orange arcs** | Peer messages between local sessions (`SendMessage`), with the summary in a speech bubble. |
-| **Control tower** | The release bus, standing against the terminal's east end with the design office beside it: every machine's teal tube comes in at its glass cab, which glows teal while the bus is up; capsules ride the tubes with notes, gates and deploys between machines. The radar turns. |
+| **Control tower** | The release bus, standing against the terminal's east end with the design office beside it: every machine's teal tube comes in at its glass cab, which glows teal while the bus is up; capsules ride the tubes with notes, gates and deploys between machines. The radar turns. Click it for the deployment queue and the **deploy targets**: which device deploys each project now, which devices may, and the gate devices (see [Which device deploys which project](#which-device-deploys-which-project)). |
 | **Baggage conveyors** | Slatted belts on steel trestles from each workcell over the water to its repo's carousel. A commit is a suitcase riding down the chute. |
 | **GitHub International** | The terminal: a glass hall under a wave roof. Landside, one baggage carousel per repo, where its open PRs ride round as suitcases (green ok, purple conflict, red failing, grey draft, brown unattended bot bump). Airside, jet bridges over a concrete apron, and each repo's dolly loaded with the bags that merged today, lying flat and stacked; a tug pulls a dolly train along the service road to the first train boarding at a gate. A merge lifts a bag over the roof onto its dolly. |
 | **Lost & found** | (The lost luggage office on the islands, at the terminal's east end: their bags on its shelves.) PRs nobody holds: no session or subagent on the branch, no worktree, no bus or queue mention in a day. |

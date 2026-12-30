@@ -14,6 +14,7 @@ import { collectFleet } from './fleet.mjs';
 import { collectTracegate, heavyFromBroker, slotsFromTrains } from './tracegate.mjs';
 import { collectAttestations } from './attest.mjs';
 import { collectBus, normalizeHost, localHostName, configureHosts } from './bus.mjs';
+import { collectDeployTargets } from './deploytargets.mjs';
 import { loadPlugins } from './plugins.mjs';
 
 // Names that mean a non-Claude agent when they appear in a note. Common words ("cursor") are left out:
@@ -28,12 +29,13 @@ export function createCollector(config) {
     git: { every: 30000, label: 'Git worktrees' },
     github: { every: 120000, label: 'GitHub PRs' },
     bus: { every: 60000, label: 'Release bus' },
+    deploy: { every: 60000, label: 'Deploy targets' },
     docs: { every: 600000, label: 'ADRs & RFCs' },
     fleet: { every: 600000, label: 'GitHub fleet' },
     tracegate: { every: 120000, label: 'Tracegate fleet' },
     attest: { every: 600000, label: 'Attestations' },
   };
-  const data = { sessions: [], messages: [], repos: new Map(), docs: new Map(), github: [], bus: { events: [], queue: null }, queue: { log: [], slots: [] }, machine: null, fleet: [], tracegate: null, attest: new Map() };
+  const data = { sessions: [], messages: [], repos: new Map(), docs: new Map(), github: [], bus: { events: [], queue: null }, queue: { log: [], slots: [] }, machine: null, fleet: [], tracegate: null, attest: new Map(), deploy: null, deployRoot: null };
   const status = Object.fromEntries(Object.keys(feeds).map((k) => [k, { ok: null, at: null, ms: null, reason: null, label: feeds[k].label }]));
   const rootCache = new Map();
   let repoRoots = [];
@@ -92,6 +94,13 @@ export function createCollector(config) {
       // No bus configured is not an outage: one machine needs none.
       if (!r.ok && /no bus configured/.test(r.reason)) { data.bus = { events: [], queue: null }; return { ok: true, reason: r.reason }; }
       if (r.ok) data.bus = { events: r.events || [], queue: r.queue || null };
+      return r;
+    },
+    deploy: async () => {
+      const r = await collectDeployTargets({ repoRoots, config });
+      // No role store is not an outage: a single machine needs no pool.
+      if (r.none) { data.deploy = null; data.deployRoot = null; return { ok: true, reason: r.reason }; }
+      if (r.ok) { data.deploy = r.targets; data.deployRoot = r.root; }
       return r;
     },
     fleet: async () => {
@@ -168,6 +177,8 @@ export function createCollector(config) {
     status,
     repoRoots: () => repoRoots,
     get sender() { return sender; },
+    // The project the pool was read from: where `tracegate deploy-target set` runs.
+    get deployRoot() { return data.deployRoot; },
     refresh(name) { return ticks[name]?.(); },
     get version() { return version; },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -388,6 +399,7 @@ export function buildSnapshot({ host, data, status, config }) {
   const snap = {
     generatedAt: now,
     host,
+    deployTargets: data.deploy || null,
     feeds: status,
     machines: [...machines.values()].map((m) => ({ ...m, online: m.local || (m.lastSeen && now - m.lastSeen < 6 * HOUR) })),
     agents,
@@ -513,6 +525,10 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
   for (const r of repos) {
     const prunable = r.worktrees.filter((w) => w.prunable).length;
     if (prunable > 3) add('info', 'prunable', `${prunable} dead worktrees in ${r.name}`, 'Worktree folders are gone but git still lists them (git worktree prune)', { type: 'repo', id: r.id });
+  }
+  // Deploy targets: a device still holding a project's deployer role after the target dropped it.
+  for (const p of data.deploy?.projects || []) {
+    if (p.holder?.live && !p.holder.allowed) add('warn', 'deploy-target-dropped', `${p.holder.host} holds ${p.role} but is no longer a target`, `Its next role check fails, so it stops before its traffic shift; a listed device (${p.devices.join(', ') || 'any'}) can claim it now`, { type: 'bus', id: 'hub' });
   }
   for (const m of machines.values()) {
     if (!m.local && m.lastSeen && now - m.lastSeen > 6 * HOUR) add('info', 'machine-quiet', `${prettyHost(m.id)} quiet`, `Nothing on the bus or queue for ${Math.round((now - m.lastSeen) / HOUR)} h`, { type: 'machine', id: m.id });
