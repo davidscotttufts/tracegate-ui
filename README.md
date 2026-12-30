@@ -48,6 +48,7 @@ Everything has a default, so no config file is fine. When you want one, it is th
 | `family` | `null` | `{ "upstream": "org/platform", "members": ["org/product"] }`: products that carry a platform's `VERSION` |
 | `repoAliases` | `{}` | what people call a repo in bus notes, to its name: `{ "web": "web-app" }` |
 | `hosts.aliases` | `{}` | what bus notes call a machine, to its hostname. A network domain (`name.lan`) is dropped first; on macOS this machine's own name is its LocalHostName |
+| `github.openLimit`, `github.mergedLimit` | 1000, 1000 | the most open PRs, and PRs merged in the last day, read per repo. A repo that reaches one is named in the GitHub feed's status |
 | `tracegate` | `tracegate` | the tracegate CLI, or a path to its `cli.mjs` |
 | `allowSend` | `false` | let the page post notes to agents on the release bus (below) |
 | `allowSettings` | same as `allowSend` | let the page change pool settings: which device deploys which project (below) |

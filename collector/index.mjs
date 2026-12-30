@@ -85,7 +85,7 @@ export function createCollector(config) {
     github: async () => {
       const slugs = [...data.repos.values()].map((r) => r.slug).filter(Boolean);
       if (!slugs.length) return { ok: false, reason: 'no GitHub remotes yet' };
-      const r = await collectGithub(slugs);
+      const r = await collectGithub(slugs, { openLimit: config.github?.openLimit, mergedLimit: config.github?.mergedLimit });
       data.github = r.repos;
       return r;
     },
