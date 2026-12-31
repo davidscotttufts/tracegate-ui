@@ -511,3 +511,147 @@ test('github: PR limits come from config, and a reached cap is reported, not sil
   assert.match(r.reason, /o\/app: showing the first 2 open PRs/);
   assert.ok(r.ok, 'a reached cap is a warning, not an outage');
 });
+
+test('GitHub is asked once per repo, however many clones of it are on this machine', async () => {
+  const { githubSlugs } = await import('../collector/index.mjs');
+  const clones = [{ slug: 'o/app' }, { slug: 'o/app' }, { slug: null }, { slug: 'o/site' }, { slug: 'o/app' }];
+  assert.deepEqual(githubSlugs(clones), ['o/app', 'o/site']);
+});
+
+test('ready means proven by CI or by a local gate, and nothing failing or still running', async () => {
+  const { isReady } = await import('../collector/delivery.mjs');
+  const p = (o) => ({ draft: false, ci: 'none', gates: {}, mergeable: 'MERGEABLE', ...o });
+  assert.equal(isReady(p({ gates: { review: 'pass' } })), true, 'a repo with no hosted CI, reviewed locally');
+  assert.equal(isReady(p({ ci: 'pass' })), true);
+  assert.equal(isReady(p({})), false, 'nothing has proven it');
+  assert.equal(isReady(p({ ci: 'pass', gates: { review: 'fail' } })), false);
+  assert.equal(isReady(p({ gates: { review: 'pass', witness: 'pending' } })), false);
+  assert.equal(isReady(p({ ci: 'pending', gates: { review: 'pass' } })), false);
+  assert.equal(isReady(p({ ci: 'pass', draft: true })), false);
+  assert.equal(isReady(p({ ci: 'pass', mergeable: 'CONFLICTING' })), false);
+});
+
+test('a repo is stalled only when finished work is old AND nothing has merged in that time', async () => {
+  const { deliveryOf } = await import('../collector/delivery.mjs');
+  const now = Date.now(), H = 3600e3;
+  const state = (waitH, mergeH, extra = {}) => deliveryOf({ now, prs: [{ id: 'o/a#1', repo: 'o/a', ready: true, updatedAt: now - waitH * H }], github: [{ slug: 'o/a', merged: [], lastMergedAt: mergeH == null ? null : now - mergeH * H, ...extra }] })[0].state;
+  assert.equal(state(8, 9), 'stalled');
+  assert.equal(state(8, 1), 'moving', 'something merged an hour ago');
+  assert.equal(state(0.5, 200), 'moving', 'a quiet repo is not stalled the minute a PR turns green');
+  assert.equal(state(8, null), 'stalled', 'no known merge at all');
+  assert.equal(state(8, 9, { error: 'HTTP 502' }), 'unknown', 'a failed read is not evidence of a stall');
+  const blind = deliveryOf({ now, busOk: false, prs: [{ id: 'o/a#1', repo: 'o/a', ready: true, updatedAt: now - 8 * H }], github: [{ slug: 'o/a', merged: [] }] })[0];
+  assert.match(blind.why, /could not be read/, 'an unreadable bus is not reported as "no gate"');
+});
+
+test('a stall is one alarm with its reason, in place of one per PR it holds up', () => {
+  const at = Date.now();
+  const prs = [11, 12, 13, 14].map((number) => ({ number, title: `t${number}`, branch: `b${number}`, idleH: 8, gates: { review: 'pass' }, author: 'a' }));
+  const events = [
+    { id: 'a', kind: 'gate', phase: 'start', host: 'MacBook-Pro-48', at: at - 6 * 3600e3, prs: '11,12' },
+    { id: 'b', kind: 'gate', phase: 'remote-start', host: 'MacBook-Pro-48', at: at - 6 * 3600e3 + 1, prs: '11,12' },
+    { id: 'c', kind: 'gate', phase: 'remote-end', host: 'MacBook-Pro-48', at: at - 5.5 * 3600e3, result: 'fallback', reason: 'busy (held by Studio)' },
+    { id: 'd', kind: 'gate', phase: 'result', host: 'MacBook-Pro-48', at: at - 4 * 3600e3, exit: '1', result: 'RED' },
+  ];
+  const s = snapWith({ prs, events });
+  const hits = s.alarms.filter((a) => a.kind === 'delivery-stalled');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].severity, 'warn', 'four PRs for a few hours');
+  assert.match(hits[0].title, /^app: nothing merged for 8 h, 4 PRs ready$/);
+  assert.match(hits[0].detail, /went red 4 h ago, after the shared gate machine turned it away: busy \(held by Studio\)/);
+  assert.equal(s.alarms.filter((a) => a.kind === 'ready-wait').length, 0);
+});
+
+test('github: an unchanged repo is not read again, a changed or old one is, and a failed read keeps the last PRs', async () => {
+  const { collectGithub, FULL_READ_MS } = await import('../collector/github.mjs');
+  let reads = 0, sig = 'one', broken = false;
+  const pr = { number: 1, title: 't', headRefName: 'b', createdAt: '2026-12-28T00:00:00Z', updatedAt: '2026-12-28T00:00:00Z', statusCheckRollup: [] };
+  const run = async (args) => { reads++; if (broken) throw new Error('HTTP 502'); return args.includes('open') ? [pr] : []; };
+  const probe = async () => new Map([['o/app', { sig, lastMergedAt: 5 }]]);
+  const t0 = 1e12;
+  let r = await collectGithub(['o/app'], { run, probe, now: t0 });
+  assert.equal(reads, 2);
+  assert.equal(r.repos[0].lastMergedAt, 5);
+  r = await collectGithub(['o/app'], { run, probe, prev: r.repos, now: t0 + 60e3 });
+  assert.equal(reads, 2, 'nothing changed, so no full read');
+  sig = 'two';
+  r = await collectGithub(['o/app'], { run, probe, prev: r.repos, now: t0 + 120e3 });
+  assert.equal(reads, 4);
+  r = await collectGithub(['o/app'], { run, probe, prev: r.repos, now: t0 + 120e3 + FULL_READ_MS });
+  assert.equal(reads, 6, 'check results do not move "updated", so it is read in full now and then');
+  broken = true; sig = 'three';
+  r = await collectGithub(['o/app'], { run, probe, prev: r.repos, now: t0 + 130e3 + FULL_READ_MS });
+  assert.equal(r.repos[0].open.length, 1);
+  assert.match(r.repos[0].error, /502/);
+  assert.equal(r.ok, false);
+});
+
+test('feeds slow down when no page is open, and network feeds when the machine is overloaded', async () => {
+  const { pace } = await import('../collector/index.mjs');
+  assert.equal(pace(1000, { load: 1, cores: 8, name: 'github' }).every, 1000);
+  assert.equal(pace(1000, { watched: false, load: 1, cores: 8, name: 'github' }).every, 10000);
+  const busy = pace(1000, { load: 80, cores: 8, name: 'github' });
+  assert.equal(busy.every, 4000);
+  assert.match(busy.why, /overloaded \(load 80\)/);
+  assert.equal(pace(1000, { load: 80, cores: 8, name: 'sessions' }).every, 1000, 'reading local files stays live');
+});
+
+test('at most three network commands run at once; git does not queue behind them', async () => {
+  const { limited } = await import('../collector/util.mjs');
+  let now = 0, most = 0;
+  const work = () => new Promise((r) => { now++; most = Math.max(most, now); setTimeout(() => { now--; r(); }, 5); });
+  await Promise.all(Array.from({ length: 12 }, () => limited('gh', work)));
+  assert.equal(most, 3);
+  let git = 0;
+  const release = [];
+  const held = [1, 2, 3].map(() => limited('gh', () => new Promise((r) => release.push(r))));
+  await limited('git', async () => { git++; });
+  assert.equal(git, 1);
+  release.forEach((r) => r());
+  await Promise.all(held);
+});
+
+test('the dashboard opens with the repo that has stopped shipping, and why', async () => {
+  const { deliverySection } = await import('../public/js/dashboard.js');
+  const now = Date.now();
+  const html = deliverySection({ feeds: {}, delivery: [
+    { slug: 'o/app', state: 'stalled', ready: 30, drafts: 177, blocked: 9, merged24h: 0, lastMergeAt: now - 9 * 3600e3, oldestReadyAt: now - 40 * 3600e3, why: 'No gate is running.' },
+    { slug: 'o/quiet', state: 'clear', ready: 0, drafts: 0, blocked: 0, merged24h: 1, lastMergeAt: now },
+  ] }, now);
+  assert.match(html, /app has stopped shipping/);
+  assert.match(html, /No gate is running\./);
+  assert.match(html, /1 other repo with nothing waiting/);
+  assert.equal(deliverySection({ delivery: [] }), '');
+});
+
+test('a big stall is critical and leads the list, ahead of lost PRs', () => {
+  const ready = Array.from({ length: 6 }, (_, i) => ({ number: 20 + i, title: 't', branch: `b${i}`, idleH: 8, gates: { review: 'pass' }, author: 'a' }));
+  const lost = Array.from({ length: 9 }, (_, i) => ({ number: 40 + i, title: 'old', branch: `l${i}`, idleH: 200, author: 'a' }));
+  const s = snapWith({ prs: [...lost, ...ready] });
+  assert.equal(s.alarms[0].kind, 'delivery-stalled');
+  assert.equal(s.alarms[0].severity, 'critical');
+});
+
+test('remarks on the bus are not runs, and work sent straight to a shared gate machine opens and closes', async () => {
+  const { deriveRuns } = await import('../collector/index.mjs');
+  const at = Date.now() - 4 * 3600e3;
+  assert.equal(deriveRuns([{ id: 'x', kind: 'gate', phase: 'docs-lane', host: 'P', at, prs: '8219', result: 'NOT-ELIGIBLE' }]).length, 0);
+  const sent = { id: 's', kind: 'gate', phase: 'remote-start', host: 'P', at, prs: '11,12' };
+  const end = (result) => deriveRuns([sent, { id: 'e', kind: 'gate', phase: 'remote-end', host: 'P', at: at + 60e3, result, reason: 'worker busy' }]).map((r) => r.state);
+  const s = snapWith({ prs: [{ number: 11, title: 't', branch: 'b', idleH: 8, gates: { review: 'pass' }, author: 'a' }], events: [{ ...sent, at: Date.now() - 20 * 60e3 }] });
+  assert.match(s.delivery[0].why, /running on the shared gate machine \(sent from P\) for 20 min/);
+  assert.deepEqual(end('green'), ['done']);
+  assert.deepEqual(end('red'), ['red']);
+  assert.deepEqual(end('fallback'), ['stopped']);
+});
+
+test('clones of one repo are one repo on the floor, with every clone\'s worktrees and sessions', async () => {
+  const { mergeClones } = await import('../collector/index.mjs');
+  const c = (p, sha) => ({ id: p, path: `/dev/${p}`, slug: 'o/app', worktrees: [{ path: `/dev/${p}` }], commits: [{ sha, at: 1 }, { sha: 'same', at: 2 }] });
+  const { repos, byPath } = mergeClones([c('app-gate', 'x'), c('app', 'y'), { id: 'n', path: '/dev/n', slug: null, worktrees: [], commits: [] }]);
+  assert.equal(repos.length, 2);
+  assert.equal(repos[0].id, 'app', 'the clone named after the repo speaks for it');
+  assert.deepEqual(repos[0].worktrees.map((w) => w.path), ['/dev/app', '/dev/app-gate']);
+  assert.equal(repos[0].commits.length, 3, 'a commit in two clones counts once');
+  assert.equal(byPath.get('/dev/app-gate'), repos[0]);
+});

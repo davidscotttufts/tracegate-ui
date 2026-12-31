@@ -2,23 +2,35 @@
 import { execFile } from 'node:child_process';
 import { open, stat, readFile } from 'node:fs/promises';
 
-/** Run a command; resolve stdout, or null on any failure. Never throws, never blocks past `timeout`. */
+// Network CLIs (gh, gcloud, tracegate) each cost a process and a login check. Without a shared limit, feeds
+// that come due together started dozens at once on a machine already running gates.
+const NETWORK_MAX = 3;
+let active = 0;
+const waiting = [];
+/** Run `fn` when one of `NETWORK_MAX` places is free. Local commands (git, scutil) do not queue. */
+export async function limited(cmd, fn) {
+  if (cmd === 'git' || cmd === 'scutil') return fn();
+  if (active >= NETWORK_MAX) await new Promise((r) => waiting.push(r)); else active++;
+  try { return await fn(); } finally { const next = waiting.shift(); if (next) next(); else active--; }
+}
+
+/** Run a command; resolve stdout, or null on any failure. Never throws, never runs past `timeout`. */
 export function run(cmd, args, { cwd, timeout = 15000, maxBuffer = 32 * 1024 * 1024 } = {}) {
-  return new Promise((resolve) => {
+  return limited(cmd, () => new Promise((resolve) => {
     execFile(cmd, args, { cwd, timeout, maxBuffer, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GH_PROMPT_DISABLED: '1' } }, (err, stdout, stderr) => {
       if (err) return resolve(null);
       resolve(stdout);
     });
-  });
+  }));
 }
 
 /** Like run, but resolves { ok, out, err } so callers can explain a failure. */
 export function runDetailed(cmd, args, opts = {}) {
-  return new Promise((resolve) => {
+  return limited(cmd, () => new Promise((resolve) => {
     execFile(cmd, args, { timeout: 15000, maxBuffer: 32 * 1024 * 1024, ...opts, env: { ...process.env, ...(opts.env || {}), GIT_OPTIONAL_LOCKS: '0' } }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: stdout || '', err: (stderr || (err && err.message) || '').trim() });
     });
-  });
+  }));
 }
 
 /** Read the last `bytes` of a file as text (drops the first, partial line). */

@@ -1,4 +1,5 @@
-// The dashboard view. On top, the executive picture, drawn with brand-film's animated scenes
+// The dashboard view. First, Delivery: for each repo, is finished work getting out, and if not, why. Then the
+// executive picture, drawn with brand-film's animated scenes
 // (vendor/brand-film, played by motion.js): four headline figures, throughput and utilisation over
 // the day, the delivery pipeline with its bottleneck, and the backlog by repo. Each plays once when
 // it first shows and again when its figures change. Below it, the operating cards: what the 3D views show that the fixed panels do not, as cards. The panels stay
@@ -53,6 +54,31 @@ function atWork(s) {
     return row({ type: 'agent', id: a.id }, `${dot(STATE_COLOR[a.state] ?? STATE_COLOR.idle)}<b>${esc(R.agent(a.name))}</b><span class="db-muted">${esc(repo ? R.repo(repo.name) : a.remote ? R.host(a.machine || '') : '')}</span><span class="db-grow">${esc(R.text(a.lastTool ? `${a.lastTool.name} · ${a.lastTool.summary || ''}` : a.title || ''))}</span>${subs ? `<span class="db-pill">${subs} sub</span>` : ''}<time>${ago(a.lastActivity)}</time>`);
   }).join('')}</div>` : empty('Nobody is working right now.');
   return card('work', 'At work', `${list.length} busy`, body);
+}
+
+const lasted = (ms) => (ms >= 48 * HOUR ? `${Math.round(ms / (24 * HOUR))} days` : ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `${Math.max(1, Math.round(ms / 60e3))} min`);
+// Is finished work getting out? One line per repo that has any, worst first; the rest are only counted.
+const DS = { stalled: ['Stalled', 'bad'], unknown: ['Unknown', 'warn'], moving: ['Moving', 'good'], clear: ['Clear', ''] };
+export function deliverySection(s, now = Date.now()) {
+  const all = s.delivery || [];
+  if (!all.length) return '';
+  const rows = all.filter((d) => d.ready || d.state === 'unknown');
+  const quiet = all.length - rows.length;
+  const stalled = rows.filter((d) => d.state === 'stalled');
+  const ready = rows.reduce((a, d) => a + d.ready, 0);
+  const slowed = Object.values(s.feeds || {}).find((f) => f.slowed)?.slowed;
+  const headline = stalled.length
+    ? `${stalled.map((d) => esc(R.repo(short(d.slug)))).join(', ')} ${stalled.length === 1 ? 'has' : 'have'} stopped shipping`
+    : ready ? `${plural(ready, 'PR')} ready to merge, and work is moving` : 'Nothing is waiting to merge';
+  return `<section class="db-delivery${stalled.length ? ' alert' : ''}" aria-label="Delivery">
+    <h2>${headline}</h2>
+    ${rows.length ? `<div class="db-scroll"><table class="db-table"><thead><tr><th>Repo</th><th>State</th><th title="proven by checks or a local review, no conflicts, not a draft">Ready</th><th>Longest wait</th><th>Last merge</th><th title="merged in the last 24 hours">24 h</th><th>Drafts</th><th title="failing, unproven or in conflict">Not ready</th></tr></thead><tbody>
+    ${rows.map((d) => {
+      const [label, tone] = DS[d.state] || DS.unknown;
+      return `<tr data-t="${T({ type: 'prs', id: d.slug })}"><td><b>${esc(R.repo(short(d.slug)))}</b></td><td><em class="${tone}">${label}</em></td><td>${d.ready}</td><td>${d.oldestReadyAt ? lasted(now - d.oldestReadyAt) : '—'}</td><td>${d.lastMergeAt ? ago(d.lastMergeAt) : 'over a day ago'}</td><td>${d.merged24h}</td><td>${d.drafts}</td><td>${d.blocked}</td></tr>
+      ${d.why && d.state === 'stalled' ? `<tr class="db-why"><td colspan="8">${esc(R.text(d.why))}</td></tr>` : ''}`;
+    }).join('')}</tbody></table></div>` : ''}
+    <p class="db-muted">${[quiet ? `${plural(quiet, 'other repo')} with nothing waiting` : '', slowed ? `Data may be older than usual: ${esc(slowed)}` : ''].filter(Boolean).join('. ')}</p></section>`;
 }
 
 function prs(s) {
@@ -232,8 +258,8 @@ function utilisation(s) {
 
 function pipeline(s) {
   const open = s.prs.filter((p) => !p.draft);
-  // Ready: healthy, mergeable and not failing (most repos here have no checks at all).
-  const ready = open.filter((p) => p.health === 'ok' && p.ci !== 'fail' && p.ci !== 'pending').length;
+  // The collector's rule: proven by checks or a local gate, no conflicts.
+  const ready = open.filter((p) => p.ready).length;
   const slots = s.queue?.slots || [];
   const inTrain = slots.filter((x) => x.state === 'running' || x.state === 'queued').length + (s.queue?.active || []).filter((a) => !a.stale).length;
   const since = Date.now() - 24 * HOUR;
@@ -301,8 +327,9 @@ function renderExec(el, s) {
 /** Draw the dashboard into `el` from a snapshot. Cheap enough to run on every snapshot. */
 export function renderDashboard(el, s) {
   if (!el || !s) return;
-  if (!el.querySelector('.db-exec')) { el.innerHTML = '<section class="db-exec" aria-label="The executive picture"></section><h2 class="db-h">Operations</h2><div class="db-ops"></div>'; execMounts = null; }
+  if (!el.querySelector('.db-exec')) { el.innerHTML = '<div class="db-first"></div><section class="db-exec" aria-label="The executive picture"></section><h2 class="db-h">Operations</h2><div class="db-ops"></div>'; execMounts = null; }
   const keep = el.scrollTop;
+  el.querySelector('.db-first').innerHTML = deliverySection(s);
   renderExec(el.querySelector('.db-exec'), s);
   loadHistory(() => renderExec(el.querySelector('.db-exec'), s));
   el.querySelector('.db-ops').innerHTML = `<div class="db-grid">${[atWork(s), queue(s), prs(s), fleet(s), tracegate(s), heavy(s), worktrees(s), docs(s)].filter(Boolean).join('')}</div>`;

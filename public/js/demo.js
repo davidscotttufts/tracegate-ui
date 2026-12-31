@@ -58,6 +58,14 @@ export function createDemo() {
       prs.push({ id: `${r.slug}#${n}`, repo: r.slug, number: n, title: `${pick(['feat', 'fix', 'chore', 'docs'])}: ${pick(['retry policy', 'dark mode', 'billing export', 'cache headers', 'onboarding copy', 'flaky e2e'])}`, branch: `feat/${r.name}-${k}`, author: 'acme-bot', createdAt: now - k * 86400e3, updatedAt: now - (health === 'lost' ? 6 : k * 0.2) * 86400e3, draft: k % 8 === 5, mergeable: health === 'conflict' ? 'CONFLICTING' : 'MERGEABLE', ci: health === 'red' ? 'fail' : k % 5 === 1 ? 'pending' : 'pass', checks: {}, health, idleH: health === 'lost' ? 144 : 2, owner: null, url: null });
     }
   });
+  for (const p of prs) p.ready = p.health === 'ok' && !p.draft && p.ci === 'pass';
+  // One repo has stopped shipping, so the demo shows what that looks like.
+  const delivery = repos.map((r, i) => {
+    const mine = prs.filter((p) => p.repo === r.slug), ready = mine.filter((p) => p.ready), drafts = mine.filter((p) => p.draft).length;
+    return { slug: r.slug, state: !ready.length ? 'clear' : i === 1 ? 'stalled' : 'moving', ready: ready.length, drafts, blocked: mine.length - ready.length - drafts, open: mine.length, merged24h: i === 1 ? 0 : 3 + i,
+      lastMergeAt: now - (i === 1 ? 9 * 3600e3 : 1200e3 * (i + 1)), oldestReadyAt: ready.length ? now - (i === 1 ? 11 : 1 + i / 2) * 3600e3 : null, stalledMs: 0, next: [],
+      why: i === 1 ? 'No gate is running. The last one (#150 #151 on Render Box) went red on #150 9 h ago, after the shared gate machine turned it away: busy.' : null };
+  }).sort((a, b) => (b.state === 'stalled') - (a.state === 'stalled') || b.ready - a.ready);
   const docs = [];
   const statuses = ['proposed', 'proposed', 'draft', 'active', 'blocked', 'accepted', 'implemented'];
   for (let k = 0; k < 34; k++) {
@@ -66,7 +74,7 @@ export function createDemo() {
   }
   const slots = Array.from({ length: 12 }, (_, i) => ({ id: `q:${300 + i}`, num: String(300 + i), kind: pick(['train', 'deploy', 'certify']), owner: pick(agents).name, prs: `#${200 + i}`, status: i === 11 ? 'RUNNING full gate' : i === 7 ? 'RED: e2e checkout flaky' : 'DONE verified', state: i === 11 ? 'running' : i === 7 ? 'red' : 'done' }));
   const snap = {
-    demo: true, generatedAt: now, host, machines, agents, repos, prs, docs,
+    demo: true, generatedAt: now, host, machines, agents, repos, prs, docs, delivery,
     merged: Array.from({ length: 9 }, (_, i) => ({ id: `${repos[i % 6].slug}#${90 + i}`, repo: repos[i % 6].slug, number: 90 + i, title: 'chore: tidy', mergedAt: now - i * 1800e3 })),
     queue: { slots, active: [{ host: 'Render-Box', kind: 'gate', prs: ['#311'], startedAt: now - 600e3, stale: false }], production: { commit: 'a1b2c3d4e' }, coordinator: agents[0].name },
     events: [],

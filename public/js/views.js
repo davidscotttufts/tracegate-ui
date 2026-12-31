@@ -559,7 +559,7 @@ export function createViews({ S, world }) {
       return Math.abs(x - q.x) < q.w / 2 + pad && Math.abs(z - q.z) < q.d / 2 + pad;
     });
   }
-  return { set, cycle, isLand, setSpace, spaceFor: () => spaceFor(current), get current() { return current; }, atmosphere: { get day() { return atmos.day; }, get storm() { return atmos.storm; }, get on() { return atmos.on; }, set on(v) { atmos.on = !!v; applyAtmos(); } }, event: (e) => { stage?.event(e); }, get stage() { return stage; }, update: (snap) => { stage?.update(snap); if (stage) refreshAtmos(); }, onSelect: (f) => { selectHook = f; }, initial: new URLSearchParams(location.search).get('view') || saved || 'islands', onChange: (f) => listeners.add(f) };
+  return { set, cycle, isLand, setSpace, spaceFor: () => spaceFor(current), get current() { return current; }, atmosphere: { get day() { return atmos.day; }, get storm() { return atmos.storm; }, get on() { return atmos.on; }, set on(v) { atmos.on = !!v; applyAtmos(); } }, event: (e) => { stage?.event(e); }, get stage() { return stage; }, update: (snap) => { stage?.update(snap); if (stage) refreshAtmos(); }, onSelect: (f) => { selectHook = f; }, initial: new URLSearchParams(location.search).get('view') || saved || 'dashboard', onChange: (f) => listeners.add(f) };
 }
 
 export { HALL_Z };
