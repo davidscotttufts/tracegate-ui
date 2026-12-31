@@ -85,6 +85,10 @@ function readBody(req, limit = 16384) {
 }
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const clients = new Set();
+// The feeds slow right down when no page is open (a minute's grace, so a reload does not count).
+let unwatch = null;
+const watch = () => { clearTimeout(unwatch); unwatch = null; collector.setWatched(true); };
+const maybeUnwatch = () => { clearTimeout(unwatch); unwatch = setTimeout(() => { if (!clients.size) collector.setWatched(false); }, 60000); unwatch.unref(); };
 let lastHash = null;
 let cached = null;
 
@@ -206,8 +210,9 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     res.write(`retry: 2000\nevent: snapshot\ndata: ${JSON.stringify(cached || snapshot())}\n\n`);
     clients.add(res);
+    watch();
     const ping = setInterval(() => res.write(': ping\n\n'), 15000);
-    req.on('close', () => { clearInterval(ping); clients.delete(res); });
+    req.on('close', () => { clearInterval(ping); clients.delete(res); if (!clients.size) maybeUnwatch(); });
     return;
   }
   let rel = decodeURIComponent(url.pathname);
@@ -228,6 +233,7 @@ server.listen(config.port, '127.0.0.1', async () => {
   console.log(`           demo mode with synthetic data: http://localhost:${config.port}/?demo`);
   await history.load();
   await collector.start();
+  if (!clients.size) maybeUnwatch();
   busRoot = (await busRoots(collector.repoRoots())).find(Boolean)?.root || null;
   broadcast();
   const s = collector.status;

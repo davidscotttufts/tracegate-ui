@@ -86,6 +86,12 @@ export function taskFor(t, snap, alarm) {
     const r = snap.repos.find((x) => x.id === t.id || x.slug === t.id);
     const slug = r?.slug || t.id;
     const kind = alarm?.kind;
+    if (kind === 'delivery-stalled') {
+      const d = (snap.delivery || []).find((x) => x.slug === slug);
+      const waiting = prs.filter((p) => p.repo === slug && p.ready).sort((a, b) => a.updatedAt - b.updatedAt);
+      if (!waiting.length) return null;
+      return listTask({ re: `stalled:${slug}`, repo: slug, head: `Nothing has merged in ${slug} while ${waiting.length} finished PRs wait. ${d?.why || ''} Find what is holding the merge queue, clear it, and get these through one gate, longest wait first.`, items: waiting, line: prLine, tail: '' });
+    }
     const pick = prs.filter((p) => p.repo === slug && (kind === 'bot-pr' ? p.health === 'unattended' : kind === 'conflict' ? p.health === 'conflict' : p.health !== 'ok'));
     const f = r?.fleet;
     if (kind === 'deploy-gh' && f) {

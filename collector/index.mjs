@@ -16,6 +16,7 @@ import { collectAttestations } from './attest.mjs';
 import { collectBus, normalizeHost, localHostName, configureHosts } from './bus.mjs';
 import { collectDeployTargets } from './deploytargets.mjs';
 import { loadPlugins } from './plugins.mjs';
+import { deliveryOf, isReady, span } from './delivery.mjs';
 
 // Names that mean a non-Claude agent when they appear in a note. Common words ("cursor") are left out:
 // they appear in ordinary feature titles.
@@ -23,6 +24,18 @@ const EXTERNAL_AGENTS = ['devin', 'codex', 'jules'];
 
 /** The GitHub repos to ask about, each once: several clones of one repo share its PRs. */
 export const githubSlugs = (repos) => [...new Set([...repos].map((r) => r?.slug).filter(Boolean))];
+
+// With no page open nobody is looking, so every feed runs this many times less often.
+const UNWATCHED = 10;
+// On a machine this far over its cores, the network feeds step back for the work that is really running.
+const BUSY_LOAD = 4;
+const BUSY = 4;
+/** How long to leave between runs of a feed, and why it is longer than usual (null when it is not). */
+export function pace(every, { watched = true, load = 0, cores = 1, name = '' } = {}) {
+  if (!watched) return { every: every * UNWATCHED, why: null };
+  if (name !== 'sessions' && load > BUSY_LOAD * cores) return { every: every * BUSY, why: `slowed: this machine is overloaded (load ${Math.round(load)})` };
+  return { every, why: null };
+}
 
 export function createCollector(config) {
   configureHosts(config.hosts);
@@ -44,6 +57,7 @@ export function createCollector(config) {
   let repoRoots = [];
   let version = 0;
   const listeners = new Set();
+  let watched = true;
 
   async function timed(name, fn) {
     const t0 = Date.now();
@@ -88,7 +102,7 @@ export function createCollector(config) {
     github: async () => {
       const slugs = githubSlugs(data.repos.values());
       if (!slugs.length) return { ok: false, reason: 'no GitHub remotes yet' };
-      const r = await collectGithub(slugs, { openLimit: config.github?.openLimit, mergedLimit: config.github?.mergedLimit });
+      const r = await collectGithub(slugs, { openLimit: config.github?.openLimit, mergedLimit: config.github?.mergedLimit, prev: data.github });
       data.github = r.repos;
       return r;
     },
@@ -142,7 +156,12 @@ export function createCollector(config) {
       await timed(name, tasks[name]);
       running.delete(name);
     };
-    timers.push(setInterval(tick, feeds[name].every));
+    timers.push(setInterval(() => {
+      const p = pace(feeds[name].every, { watched, load: os.loadavg()[0], cores: os.cpus().length, name });
+      status[name].slowed = p.why;
+      // Half a period of slack: timers drift, and a feed must not skip a turn by a few milliseconds.
+      if (Date.now() - (status[name].at || 0) >= p.every - feeds[name].every / 2) tick();
+    }, feeds[name].every));
     return tick;
   }
 
@@ -183,6 +202,12 @@ export function createCollector(config) {
     // The project the pool was read from: where `tracegate deploy-target set` runs.
     get deployRoot() { return data.deployRoot; },
     refresh(name) { return ticks[name]?.(); },
+    /** Whether any page is open. Opening one catches up every feed that fell behind while none was. */
+    setWatched(on) {
+      if (on === watched) return;
+      watched = on;
+      if (on) for (const [k, f] of Object.entries(feeds)) if (status[k].at && Date.now() - status[k].at > f.every) ticks[k]?.();
+    },
     get version() { return version; },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async setupPlugins() {
@@ -212,10 +237,30 @@ export function createCollector(config) {
 
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Several clones of one repo are one repo on the floor: one entry with every clone's worktrees. The clone
+ * whose folder carries the repo's own name speaks for it. Returns the repos and which one each path means.
+ */
+export function mergeClones(list) {
+  const groups = new Map();
+  for (const r of list) { const k = r.slug || r.path; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const repos = [], byPath = new Map();
+  for (const [slug, g] of groups) {
+    const lead = g.find((r) => path.basename(r.path) === slug.split('/').pop()) || g[0];
+    let one = lead;
+    if (g.length > 1) {
+      const commits = new Map(g.flatMap((r) => r.commits || []).map((c) => [c.sha, c]));
+      one = { ...lead, clones: g.map((r) => r.path), worktrees: [lead, ...g.filter((r) => r !== lead)].flatMap((r) => r.worktrees || []), commits: [...commits.values()].sort((a, b) => b.at - a.at) };
+    }
+    repos.push(one);
+    for (const r of g) byPath.set(r.path, one);
+  }
+  return { repos, byPath };
+}
+
 export function buildSnapshot({ host, data, status, config }) {
   const now = Date.now();
-  const repos = [...data.repos.values()];
-  const repoByPath = new Map(repos.map((r) => [r.path, r]));
+  const { repos, byPath: repoByPath } = mergeClones([...data.repos.values()]);
   const repoBySlug = new Map(repos.filter((r) => r.slug).map((r) => [r.slug, r]));
   const ghBySlug = new Map((data.github || []).map((g) => [g.slug, g]));
 
@@ -325,11 +370,15 @@ export function buildSnapshot({ host, data, status, config }) {
       if (!p.draft && idleH > (config.lostAfterHours || 72) && !tracked) health = bot ? 'unattended' : 'lost';
       const ownerHint = owner ? null : /^claude\//.test(p.branch) ? 'a Claude cloud session (claude/ branch)' : /^codex\//.test(p.branch) ? 'Codex (codex/ branch)' : /^rescue\//.test(p.branch) ? 'a rescue runbook (rescue/ branch)' : /^dependabot\//.test(p.branch) ? 'Dependabot' : null;
       // Green, mergeable, not a draft, and nobody has touched it for hours: it is waiting on whoever merges.
-      const readyWaiting = health === 'ok' && !p.draft && p.ci === 'pass' && p.mergeable === 'MERGEABLE' && idleH >= (config.readyWaitHours ?? 4);
-      prs.push({ ...p, worktree: wt?.path || null, owner, ownerHint, lastMention, idleH: Math.round(idleH * 10) / 10, tracked, health, readyWaiting });
+      const ready = health === 'ok' && isReady(p);
+      const readyWaiting = ready && p.mergeable === 'MERGEABLE' && idleH >= (config.readyWaitHours ?? 4);
+      prs.push({ ...p, worktree: wt?.path || null, owner, ownerHint, lastMention, idleH: Math.round(idleH * 10) / 10, tracked, health, ready, readyWaiting });
     }
     merged.push(...g.merged);
   }
+
+  // ----- is finished work getting out? --------------------------------------------------------
+  const delivery = deliveryOf({ prs, github: data.github || [], runs, now, stallHours: config.stallHours ?? 3, busOk: status.bus?.ok !== false, nameOf: prettyHost });
 
   // ----- design records ---------------------------------------------------------------------
   // ADRs travel with forks: the same decision file lives in a platform repo and every product built
@@ -372,7 +421,7 @@ export function buildSnapshot({ host, data, status, config }) {
   events.sort((a, b) => a.at - b.at);
 
   // ----- alarms -----------------------------------------------------------------------------
-  const alarms = deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machines, runs, family: familyOf(config.family, new Map((data.fleet || []).map((f) => [f.slug, f]))) });
+  const alarms = deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machines, runs, delivery, family: familyOf(config.family, new Map((data.fleet || []).map((f) => [f.slug, f]))) });
 
   // Shape repos for drawing: keep worktrees bounded.
   const repoOut = repos.map((r) => ({
@@ -412,6 +461,7 @@ export function buildSnapshot({ host, data, status, config }) {
     tracegate: data.tracegate,
     heavy: data.machine ? { source: 'plugin', slot: data.machine.heavy, waiting: data.machine.waiting, recent: data.machine.recent, trainLocks: data.machine.trainLocks } : heavyFromBroker(data.tracegate?.broker, now),
     prs,
+    delivery,
     merged,
     docs,
     queue: { slots: [...(data.queue.slots || []), ...slotsFromTrains(data.tracegate?.projects, now), ...runs.map((r) => ({
@@ -428,11 +478,11 @@ export function buildSnapshot({ host, data, status, config }) {
   snap.releaseManagers = [];
   // The full stream (not just the last 400) feeds the replay history; it is not sent with the snapshot.
   Object.defineProperty(snap, 'allEvents', { value: events, enumerable: false });
-  snap.hash = hashId(JSON.stringify([agents.map((a) => [a.id, a.state, a.lastTool?.at, (a.subagents || []).length]), prs.map((p) => [p.id, p.ci, p.health, p.updatedAt]), events.length && events.at(-1).id, alarms.length, Object.values(status).map((s) => s.at)]));
+  snap.hash = hashId(JSON.stringify([agents.map((a) => [a.id, a.state, a.lastTool?.at, (a.subagents || []).length]), prs.map((p) => [p.id, p.ci, p.health, p.updatedAt]), events.length && events.at(-1).id, alarms.length, delivery.map((d) => [d.slug, d.state, d.ready, d.lastMergeAt, d.why]), Object.values(status).map((s) => s.at)]));
   return snap;
 }
 
-function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machines, runs = [], family = null }) {
+function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machines, runs = [], delivery = [], family = null }) {
   const alarms = [];
   const add = (severity, kind, title, detail, target, group) => alarms.push({ id: `${kind}:${target?.id || title}`, severity, kind, title, detail, target, at: now, ...group });
 
@@ -441,6 +491,14 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
   }
   for (const a of agents) {
     if (a.state === 'stalled') add('warn', 'stalled', `${a.name} looks stuck`, `Busy, but no transcript activity for ${Math.round((now - a.lastActivity) / MIN)} min`, { type: 'agent', id: a.id });
+  }
+  // The one that matters most: finished work is piling up and nothing is landing. One light per repo, with
+  // the reason, in place of a light for each PR it holds up.
+  const stalled = new Set();
+  for (const d of delivery) {
+    if (d.state !== 'stalled') continue;
+    stalled.add(d.slug);
+    add(d.ready >= 5 || d.stalledMs >= 12 * HOUR ? 'critical' : 'warn', 'delivery-stalled', `${d.slug.split('/')[1]}: nothing merged for ${span(now - (d.lastMergeAt || d.oldestReadyAt))}, ${d.ready} PR${d.ready === 1 ? '' : 's'} ready`, d.why, { type: 'repo-prs', id: d.slug });
   }
   for (const p of prs) {
     const rname = p.repo.split('/')[1];
@@ -451,7 +509,7 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
     else if (p.health === 'conflict' && p.idleH > 6) add('warn', 'conflict', `${rname}#${p.number} has conflicts`, `${p.title} · idle ${Math.round(p.idleH)} h`, { type: 'pr', id: p.id },
       { group: `conflict:${p.repo}`, groupTitle: `{n} PRs with merge conflicts in ${rname}`, groupTarget: { type: 'repo-prs', id: p.repo } });
     else if (p.health === 'red' && p.idleH > 6) add('warn', 'red-ci', `PR #${p.number} red for ${Math.round(p.idleH)} h`, p.title, { type: 'pr', id: p.id });
-    else if (p.readyWaiting) add('warn', 'ready-wait', `${rname}#${p.number} green, waiting ${Math.round(p.idleH)} h to merge`, `${p.title} · checks pass, no conflicts, nobody has moved it`, { type: 'pr', id: p.id },
+    else if (p.readyWaiting && !stalled.has(p.repo)) add('warn', 'ready-wait', `${rname}#${p.number} green, waiting ${Math.round(p.idleH)} h to merge`, `${p.title} · checks pass, no conflicts, nobody has moved it`, { type: 'pr', id: p.id },
       { group: `ready:${p.repo}`, groupTitle: `{n} green PRs waiting to merge in ${rname}`, groupTarget: { type: 'repo-prs', id: p.repo } });
   }
   for (const d of docs) {
@@ -537,7 +595,8 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
     if (!m.local && m.lastSeen && now - m.lastSeen > 6 * HOUR) add('info', 'machine-quiet', `${prettyHost(m.id)} quiet`, `Nothing on the bus or queue for ${Math.round((now - m.lastSeen) / HOUR)} h`, { type: 'machine', id: m.id });
   }
   const rank = { critical: 0, warn: 1, info: 2 };
-  return groupAlarms(alarms).sort((a, b) => rank[a.severity] - rank[b.severity] || (b.count || 1) - (a.count || 1));
+  const first = (a) => (a.kind === 'delivery-stalled' ? 0 : 1);
+  return groupAlarms(alarms).sort((a, b) => rank[a.severity] - rank[b.severity] || first(a) - first(b) || (b.count || 1) - (a.count || 1));
 }
 
 /** An andon board shows one light per problem class per line, not 44 identical lights. */
@@ -601,14 +660,21 @@ export function deriveRuns(events, resolve = () => []) {
       continue;
     }
     let run = open.get(key);
-    if (!run) { run = { id: `run:${e.id}`, kind: e.kind, host: e.host, startedAt: e.at, prs, refs: resolve('', prs), commit: e.commit, targets: e.targets, state: 'running', steps: [] }; runs.push(run); }
+    // Many phases are remarks about a PR or a train, not a run: only a result, or work sent straight to a
+    // shared gate machine, stands for a run whose start was not seen.
+    if (!run && !['result', 'end', 'rollback', 'remote-start', 'remote-end'].includes(e.phase)) continue;
+    if (!run) { run = { id: `run:${e.id}`, kind: e.kind, host: e.host, startedAt: e.at, prs, refs: resolve('', prs), commit: e.commit, targets: e.targets, state: 'running', steps: [], direct: /^remote-/.test(e.phase) }; runs.push(run); open.set(key, run); }
     run.steps.push({ at: e.at, phase: e.phase });
-    if (e.phase === 'result' || e.phase === 'end' || e.phase === 'rollback') {
+    // A train may try a shared gate machine first. When that turns it away, the run goes on where it is, and
+    // the reason explains why it is slow.
+    if (e.phase === 'remote-start') run.remote = true;
+    if (e.phase === 'remote-end') { run.remote = false; if (/fallback/i.test(e.result || '')) run.fallback = e.reason || 'no reason given'; }
+    if (e.phase === 'result' || e.phase === 'end' || e.phase === 'rollback' || (e.phase === 'remote-end' && run.direct)) {
       const red = prList(e.red).map(Number).filter(Boolean);
       // Stopped on purpose (the release manager killed the batch: SIGTERM 143, Ctrl-C 130, or a result
       // that says STOPPED/CANCELLED) is not a failure, and no PR in it went red. SIGKILL (137) can be the
       // memory killer, so it still counts as red.
-      const stopped = !red.length && e.phase !== 'rollback' && (['143', '130'].includes(String(e.exit ?? '')) || /^\s*(STOPPED|CANCEL+ED|ABORTED)\b|\brc=(143|130)\b/i.test(e.result || ''));
+      const stopped = !red.length && e.phase !== 'rollback' && (!!run.fallback && run.direct || ['143', '130'].includes(String(e.exit ?? '')) || /^\s*(STOPPED|CANCEL+ED|ABORTED)\b|\brc=(143|130)\b/i.test(e.result || ''));
       const failed = !stopped && (e.phase === 'rollback' || (e.exit != null && e.exit !== '0') || red.length > 0 || /FAIL|RED/i.test(e.result || ''));
       Object.assign(run, { endedAt: e.at, state: stopped ? 'stopped' : failed ? 'red' : 'done', red, redRefs: resolve('', red), merged: prList(e.merged).map(Number).filter(Boolean), result: e.result || (e.exit === '0' ? 'ok' : e.exit ? `exit ${e.exit}` : null), revision: e.revision || run.revision, rollback: e.phase === 'rollback' });
       open.delete(key);

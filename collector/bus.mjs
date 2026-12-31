@@ -78,6 +78,7 @@ export function shapeEvent(e) {
     commit: e.commit ? String(e.commit).slice(0, 12) : e.tree ? String(e.tree).slice(0, 12) : null,
     targets: e.targets || e.target || null,
     where: e.where || null,
+    reason: clip(e.reason, 120) || null,
   };
 }
 

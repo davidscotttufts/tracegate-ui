@@ -705,6 +705,16 @@ body.flat #btn-walk, body.flat #btn-tour { opacity: 0.45; }
 .tree-empty { color: var(--muted); font-size: 12px; padding: 8px; margin: 0; }
 
 /* ---- the executive picture: brand-film scenes (motion.js) ---- */
+.db-delivery { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(14px); padding: 14px 14px 8px; margin-bottom: 12px; }
+.db-delivery.alert { border-color: var(--red); }
+.db-delivery h2 { margin: 0 0 8px; font: 700 20px/1.25 var(--display); }
+.db-delivery.alert h2 { color: var(--red); }
+.db-delivery .db-table { font-size: 13.5px; }
+.db-delivery em { font-style: normal; font-weight: 600; }
+.db-delivery .bad { color: var(--red); } .db-delivery .warn { color: var(--amber); } .db-delivery .good { color: var(--green); }
+.db-delivery .db-why td { white-space: normal; max-width: none; color: var(--muted); padding-top: 0; }
+.db-delivery .db-muted { font-size: 12px; margin: 8px 0 4px; }
+.db-scroll { overflow-x: auto; }
 .db-exec { margin-bottom: 14px; }
 .db-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
 .db-kpi, .db-chart { all: unset; box-sizing: border-box; position: relative; display: block; cursor: pointer; overflow: hidden;

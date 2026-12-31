@@ -35,13 +35,48 @@ export const DEFAULT_MERGED_LIMIT = 1000;
 
 const limitOf = (v, d) => (Number.isInteger(v) && v > 0 ? v : d);
 
-export async function collectGithub(slugs, { openLimit, mergedLimit, run = gh } = {}) {
+// One cheap question for a dozen repos: has any PR changed, and when did something last merge? A full read
+// of a busy repo is several hundred PRs with their checks, so it is worth asking first.
+export async function probeGithub(slugs, { run = gh } = {}) {
+  const out = new Map();
+  for (let i = 0; i < slugs.length; i += 12) {
+    const q = `query { ${slugs.slice(i, i + 12).map((s, k) => {
+      const [o, n] = s.split('/');
+      return `r${k}: repository(owner:${JSON.stringify(o)}, name:${JSON.stringify(n)}) { nameWithOwner
+        open: pullRequests(states:OPEN, first:1, orderBy:{field:UPDATED_AT, direction:DESC}) { totalCount nodes { number updatedAt } }
+        merged: pullRequests(states:MERGED, first:10, orderBy:{field:UPDATED_AT, direction:DESC}) { nodes { number mergedAt } } }`;
+    }).join('\n')} }`;
+    const body = await run(['api', 'graphql', '-f', `query=${q}`]);
+    for (const r of Object.values(body?.data || {})) {
+      if (!r) continue;
+      const merges = (r.merged?.nodes || []).map((m) => Date.parse(m.mergedAt)).filter(Boolean);
+      out.set(r.nameWithOwner.toLowerCase(), { sig: JSON.stringify([r.open, r.merged]), lastMergedAt: merges.length ? Math.max(...merges) : null });
+    }
+  }
+  return out;
+}
+
+// GitHub does not touch a PR's "updated" time when a check or a commit status lands, or when main moves and
+// a conflict appears, so an unchanged repo is still read in full this often.
+export const FULL_READ_MS = 10 * 60e3;
+
+/** `prev` is the last result's repos: a repo whose probe has not changed is taken from there. */
+export async function collectGithub(slugs, { openLimit, mergedLimit, run = gh, probe = run === gh ? probeGithub : null, prev = [], now = Date.now() } = {}) {
+  const probes = probe ? await probe(slugs).catch(() => new Map()) : new Map();
+  const before = new Map(prev.map((r) => [r.slug, r]));
   const since = new Date(Date.now() - 24 * HOUR).toISOString().slice(0, 10);
   const nOpen = limitOf(openLimit, DEFAULT_OPEN_LIMIT);
   const nMerged = limitOf(mergedLimit, DEFAULT_MERGED_LIMIT);
   const errors = [];
   const capped = [];
   const repos = await pmap(slugs, 3, async (slug) => {
+    const p = probes.get(slug.toLowerCase());
+    const old = before.get(slug);
+    if (p && old && !old.error && old.sig === p.sig && now - old.readAt < FULL_READ_MS) {
+      if (old.capped?.open) capped.push(`${slug}: showing the first ${nOpen} open PRs (github.openLimit)`);
+      if (old.capped?.merged) capped.push(`${slug}: showing ${nMerged} PRs merged today (github.mergedLimit)`);
+      return old;
+    }
     try {
       const [open, merged] = await Promise.all([
         run(['pr', 'list', '-R', slug, '--state', 'open', '--limit', String(nOpen), '--json', FIELDS]),
@@ -53,6 +88,9 @@ export async function collectGithub(slugs, { openLimit, mergedLimit, run = gh } 
       if (cap.merged) capped.push(`${slug}: showing ${nMerged} PRs merged today (github.mergedLimit)`);
       return {
         slug,
+        sig: p?.sig || null,
+        readAt: now,
+        lastMergedAt: p?.lastMergedAt || null,
         capped: cap,
         open: open.map((p) => {
           const { ci, checks, gates } = ciOf(p.statusCheckRollup);
@@ -80,7 +118,9 @@ export async function collectGithub(slugs, { openLimit, mergedLimit, run = gh } 
       };
     } catch (e) {
       errors.push(`${slug}: ${e.message}`);
-      return { slug, open: [], merged: [], error: e.message };
+      // One failed read must not make a repo's PRs vanish (and its alarms with them): keep the last good
+      // ones, and say so. `readAt` is unchanged, so the next tick tries again.
+      return old ? { ...old, sig: null, error: e.message } : { slug, open: [], merged: [], error: e.message };
     }
   });
   return { ok: errors.length < slugs.length, reason: [...errors, ...capped].join('; ') || undefined, repos };
