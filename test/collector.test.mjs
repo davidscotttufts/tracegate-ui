@@ -511,3 +511,9 @@ test('github: PR limits come from config, and a reached cap is reported, not sil
   assert.match(r.reason, /o\/app: showing the first 2 open PRs/);
   assert.ok(r.ok, 'a reached cap is a warning, not an outage');
 });
+
+test('GitHub is asked once per repo, however many clones of it are on this machine', async () => {
+  const { githubSlugs } = await import('../collector/index.mjs');
+  const clones = [{ slug: 'o/app' }, { slug: 'o/app' }, { slug: null }, { slug: 'o/site' }, { slug: 'o/app' }];
+  assert.deepEqual(githubSlugs(clones), ['o/app', 'o/site']);
+});

@@ -21,6 +21,9 @@ import { loadPlugins } from './plugins.mjs';
 // they appear in ordinary feature titles.
 const EXTERNAL_AGENTS = ['devin', 'codex', 'jules'];
 
+/** The GitHub repos to ask about, each once: several clones of one repo share its PRs. */
+export const githubSlugs = (repos) => [...new Set([...repos].map((r) => r?.slug).filter(Boolean))];
+
 export function createCollector(config) {
   configureHosts(config.hosts);
   const host = normalizeHost(config.host || localHostName() || os.hostname());
@@ -83,7 +86,7 @@ export function createCollector(config) {
       return { ok: true };
     },
     github: async () => {
-      const slugs = [...data.repos.values()].map((r) => r.slug).filter(Boolean);
+      const slugs = githubSlugs(data.repos.values());
       if (!slugs.length) return { ok: false, reason: 'no GitHub remotes yet' };
       const r = await collectGithub(slugs, { openLimit: config.github?.openLimit, mergedLimit: config.github?.mergedLimit });
       data.github = r.repos;
