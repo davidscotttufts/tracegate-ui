@@ -548,10 +548,10 @@ test('a stall is one alarm with its reason, in place of one per PR it holds up',
   const at = Date.now();
   const prs = [11, 12, 13, 14].map((number) => ({ number, title: `t${number}`, branch: `b${number}`, idleH: 8, gates: { review: 'pass' }, author: 'a' }));
   const events = [
-    { id: 'a', kind: 'gate', phase: 'start', host: 'MacBook-Pro-48', at: at - 6 * 3600e3, prs: '11,12' },
-    { id: 'b', kind: 'gate', phase: 'remote-start', host: 'MacBook-Pro-48', at: at - 6 * 3600e3 + 1, prs: '11,12' },
-    { id: 'c', kind: 'gate', phase: 'remote-end', host: 'MacBook-Pro-48', at: at - 5.5 * 3600e3, result: 'fallback', reason: 'busy (held by Studio)' },
-    { id: 'd', kind: 'gate', phase: 'result', host: 'MacBook-Pro-48', at: at - 4 * 3600e3, exit: '1', result: 'RED' },
+    { id: 'a', kind: 'gate', phase: 'start', host: 'gate-mac-1', at: at - 6 * 3600e3, prs: '11,12' },
+    { id: 'b', kind: 'gate', phase: 'remote-start', host: 'gate-mac-1', at: at - 6 * 3600e3 + 1, prs: '11,12' },
+    { id: 'c', kind: 'gate', phase: 'remote-end', host: 'gate-mac-1', at: at - 5.5 * 3600e3, result: 'fallback', reason: 'busy (held by Studio)' },
+    { id: 'd', kind: 'gate', phase: 'result', host: 'gate-mac-1', at: at - 4 * 3600e3, exit: '1', result: 'RED' },
   ];
   const s = snapWith({ prs, events });
   const hits = s.alarms.filter((a) => a.kind === 'delivery-stalled');
