@@ -8,7 +8,7 @@ const MODE_KEY = 'tracegate-ui.diff.mode';
 const BIG_FILE = 400; // lines: render on demand
 const CONTEXT_FOLD = 8; // unchanged lines kept around a change
 
-export function createDiffView({ getToken, toast, onSendFix }) {
+export function createDiffView({ post, toast, onSendFix }) {
   const root = document.createElement('div');
   root.id = 'diff';
   root.className = 'modal';
@@ -121,8 +121,7 @@ export function createDiffView({ getToken, toast, onSendFix }) {
     $('#diff-files', root).innerHTML = '';
     $('#diff-pane', root).innerHTML = '<p class="diff-note">Reading the diff with gh…</p>';
     $('#diff-close', root).focus();
-    const r = await fetch('/api/pr-diff', { method: 'POST', headers: { 'content-type': 'application/json', 'x-tracegate-ui-token': getToken() || '' }, body: JSON.stringify({ repo: target.repo, number: target.number }) })
-      .then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+    const r = await post('/api/pr-diff', { repo: target.repo, number: target.number });
     if (current !== target || root.hidden) return;
     if (!r.ok) { $('#diff-pane', root).innerHTML = `<p class="diff-note warn">Couldn't read it: ${esc(r.error || 'unknown error')}</p>`; return; }
     data = r;

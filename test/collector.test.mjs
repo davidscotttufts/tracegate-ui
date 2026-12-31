@@ -655,3 +655,29 @@ test('clones of one repo are one repo on the floor, with every clone\'s worktree
   assert.equal(repos[0].commits.length, 3, 'a commit in two clones counts once');
   assert.equal(byPath.get('/dev/app-gate'), repos[0]);
 });
+
+test('a tab open across a server restart fetches the new token once and retries', async () => {
+  const { postWithToken } = await import('../public/js/token.js');
+  let token = 'old'; let reloads = 0; const seen = [];
+  const server = { token: 'new' };
+  const fetchImpl = async (url, init) => {
+    seen.push(init.headers['x-tracegate-ui-token']);
+    const ok = init.headers['x-tracegate-ui-token'] === server.token;
+    return { status: ok ? 200 : 403, json: async () => (ok ? { ok: true, body: JSON.parse(init.body) } : { error: 'refused: bad token' }) };
+  };
+  const reload = async () => { reloads++; token = server.token; };
+  const r = await postWithToken('/api/pr-diff', { repo: 'o/a', number: 1 }, { getToken: () => token, reload, fetchImpl });
+  assert.deepEqual(r, { ok: true, body: { repo: 'o/a', number: 1 } });
+  assert.deepEqual(seen, ['old', 'new']);
+  assert.equal(reloads, 1);
+
+  // Any other refusal is the answer, not a reason to retry; and a dead token after a reload fails once.
+  const other = async () => ({ status: 403, json: async () => ({ error: 'refused: wrong origin' }) });
+  assert.equal((await postWithToken('/x', {}, { getToken: () => 't', reload, fetchImpl: other })).error, 'refused: wrong origin');
+  assert.equal(reloads, 1, 'no reload for a wrong origin');
+  let calls = 0;
+  const dead = async () => { calls++; return { status: 403, json: async () => ({ error: 'refused: bad token' }) }; };
+  assert.match((await postWithToken('/x', {}, { getToken: () => 't', reload: async () => {}, fetchImpl: dead })).error, /bad token/);
+  assert.equal(calls, 2, 'one retry, never a loop');
+  assert.match((await postWithToken('/x', {}, { getToken: () => 't', reload, fetchImpl: async () => { throw new Error('offline'); } })).error, /offline/);
+});
