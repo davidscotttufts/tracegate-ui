@@ -2,7 +2,7 @@
 // Chrome over the DevTools protocol (Node's own WebSocket) and pipes the frames to ffmpeg.
 //
 //   node scripts/capture.mjs out.mp4 [--speed 300] [--fps 30] [--seconds 60] [--width 1920 --height 1080]
-//                                    [--tour] [--privacy] [--demo] [--no-sound] [--view islands] [--url http://127.0.0.1:4777]
+//                                    [--tour] [--privacy] [--demo] [--no-sound] [--view islands (the default with --tour)] [--url http://127.0.0.1:4777]
 //
 // The page is opened with ?capture: it has no wall clock, and window.render(t) draws exactly video
 // time t. So the video is the same however slowly a frame renders. It replays the last day of
@@ -29,7 +29,10 @@ const q = new URLSearchParams({ capture: '', dryrun: '', speed: opt('speed', '30
 if (flag('tour')) q.set('tour', '');
 if (flag('privacy')) q.set('privacy', '');
 if (flag('demo')) q.set('demo', '');
-if (opt('view')) q.set('view', opt('view'));
+// A capture runs in a fresh browser profile, which opens on the dashboard: the tour is a 3D camera
+// flight, so without --view it would film a static table. The tour defaults to the islands.
+const view = opt('view', flag('tour') ? 'islands' : null);
+if (view) q.set('view', view);
 const url = `${base}/?${q.toString().replace(/=(&|$)/g, '$1')}`;
 
 // ---- Chrome, headless, with its own throwaway profile
