@@ -6,6 +6,7 @@ import { taskFor, recipients, recipientOptions } from './fixit.js';
 import { createMenu } from './menu.js';
 import { createDiffView } from './diffview.js';
 import { groupReds, loadAcks, saveAck, clearAck, isAcked, redBriefs } from './reds.js';
+import { forgeName, repoName as slugName, checkoutCmd, repoUrl, isGitlab } from './forge.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -226,10 +227,14 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
   // ---------------------------------------------------------------- inspector
   const kv = (rows) => `<dl class="kv">${rows.filter(([, v]) => v != null && v !== '').map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   const chip = (t, cls = '') => `<span class="chip ${cls}">${esc(t)}</span>`;
-  // A chip that opens GitHub in a new tab. Only github.com URLs, never anything a feed made up.
+  // A chip that opens a forge in a new tab. Only github.com URLs, or ones on a GitLab host a repo on the floor
+  // names, never anything a feed made up.
   const GH = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\/[\w./?=&%#:-]*)?$/;
+  const FORGE = /^https:\/\/([\w.-]+(?::\d{1,5})?)\/[\w.-]+(\/[\w.-]+)+(\/[\w./?=&%#:-]*)?$/;
+  const forgeHosts = () => new Set((snap?.repos || []).filter((r) => isGitlab(r)).map((r) => r.host || 'gitlab.com'));
+  const okUrl = (url) => !!url && (GH.test(url) || (FORGE.test(url) && forgeHosts().has(FORGE.exec(url)[1])));
   const ghUrl = (slug, path = '') => (slug && /^[\w.-]+\/[\w.-]+$/.test(slug) ? `https://github.com/${slug}${path}` : null);
-  const ext = (url, text, cls = '', title = 'Open on GitHub') => (url && GH.test(url) ? `<a class="chip lk ext ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${esc(text)}<i aria-hidden="true">↗</i></a>` : chip(text, cls));
+  const ext = (url, text, cls = '', title = 'Open on GitHub') => (okUrl(url) ? `<a class="chip lk ext ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${esc(text)}<i aria-hidden="true">↗</i></a>` : chip(text, cls));
   // Briefs for buttons in the inspector: data-brief="k" opens the send dialog with briefs.get(k).
   const briefs = new Map();
   const briefBtn = (task, label = '➤ Ask an agent') => { const k = `b${briefs.size}`; briefs.set(k, task); return `<button class="chip act" data-brief="${k}" title="Write it up for a Claude Code session: send it over the bus, or copy it">${esc(label)}</button>`; };
@@ -264,7 +269,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
       const b = redBriefs(g, { owner, rm, where: g.hosts.map((h) => R.host(h)).join(' and ') });
       const prT = g.repo ? prOf(String(g.number), g.repo) : null;
       return `<div class="red-card${g.count >= 3 ? ' hot' : ''}">
-        <div class="red-top"><span class="dot" style="background:#ff4d4f"></span><b>${prT ? lk(prT, esc(`${R.repo(g.repo.split('/')[1])}#${g.number}`)) : esc(R.text(g.ref))}</b>
+        <div class="red-top"><span class="dot" style="background:#ff4d4f"></span><b>${prT ? lk(prT, esc(`${R.repo(slugName(g.repo))}#${g.number}`)) : esc(R.text(g.ref))}</b>
           <span class="red-meta">${esc(g.kind)} red ${g.count === 1 ? 'once' : `<b>${g.count}×</b>`} · ${g.hosts.map((h) => lk(hostT(h), esc(R.host(h)))).join(', ')} · last ${ago(g.last)}${g.regating ? ' · <span style="color:#5aa9ff">re-gating now</span>' : ''}</span></div>
         <div class="red-why">${esc(R.text(g.results.slice(-2).join(' · ') || 'no result text'))}${owner ? ` · owner ${prT && ownerA ? lk({ type: 'agent', id: ownerA.id }, esc(R.agent(owner))) : esc(R.agent(owner))}` : ' · <span style="color:#ffb27a">no owner seen</span>'}</div>
         <div class="chips">${g.repo && !R.on ? `<button class="chip act" data-diff="${esc(g.repo)}#${g.number}">± Diff</button>` : ''}${briefBtn(b.fix, owner ? `➤ Ask ${R.agent(owner)} to fix` : '➤ Ask an agent to fix')}${g.count >= 2 ? briefBtn(b.flake, '➤ Flaky or real?') : ''}${briefBtn(b.regate, rm ? `➤ Re-gate alone (${R.agent(rm)})` : '➤ Re-gate alone')}${g.count >= 2 ? briefBtn(b.pull, '➤ Hold out of trains') : ''}${g.repo && !R.on ? ext(`https://github.com/${g.repo}/pull/${g.number}/checks`, 'Checks') : ''}<button class="chip act ghost" data-ack="${esc(g.ref)}" title="Hide it here until it goes red again (this browser only)">✓ Acknowledge</button></div>
@@ -312,11 +317,11 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
       const p = snap.prs.find((x) => x.id === t.id);
       if (!p) return inspect(null);
       const owner = p.owner && snap.agents.find((a) => a.id === p.owner);
-      html = `<div class="insp-kind">pull request · ${lk(repoT(p.repo), esc(R.repo(p.repo.split('/')[1])))}</div><div class="insp-title">#${p.number} ${esc(R.text(p.title))}</div>
+      html = `<div class="insp-kind">pull request · ${lk(repoT(p.repo), esc(R.repo(slugName(p.repo))))}</div><div class="insp-title">#${p.number} ${esc(R.text(p.title))}</div>
         <div class="chips">${chip(p.health, p.health === 'ok' ? 'good' : p.health === 'lost' || p.health === 'red' ? 'bad' : 'warn')}${p.draft ? chip('draft') : ''}${chip(`CI ${p.ci}`, p.ci === 'pass' ? 'good' : p.ci === 'fail' ? 'bad' : '')}${p.mergeable === 'CONFLICTING' ? chip('conflicts', 'warn') : ''}${p.review ? chip(p.review.toLowerCase().replace('_', ' ')) : ''}${Object.entries(p.gates || {}).map(([g, s]) => chip(`${g} ${s}`, s === 'pass' ? 'good' : s === 'fail' ? 'bad' : 'warn')).join('')}</div>
         ${kv([['branch', esc(R.text(p.branch))], ['author', esc(R.agent(p.author || ''))], ['owner', owner ? lk({ type: 'agent', id: owner.id }, esc(R.agent(owner.name))) : p.ownerHint ? `<span style="color:#f5b324">probably ${esc(p.ownerHint)}</span>` : '<span style="color:#ff8a8a">nobody</span>'], ['worktree', esc(R.text(p.worktree))], ['updated', ago(p.updatedAt)], ['last mention', p.lastMention ? ago(p.lastMention) : 'never'], ['opened', ago(p.createdAt)]])}
         ${p.health === 'lost' ? `<p style="color:#ffb4b4">Nobody is holding this: no live session or subagent has its branch, no worktree on this machine checks it out, and neither the bus nor the release queue has mentioned it in a day.</p>` : ''}
-        <div class="chips">${R.on ? '' : `<button class="chip act" data-diff="${esc(p.repo)}#${p.number}" title="Read the diff here">± View diff</button>`}${R.on ? '' : ext(p.url, 'Open on GitHub')}</div>`;
+        <div class="chips">${R.on || isGitlab(p) ? '' : `<button class="chip act" data-diff="${esc(p.repo)}#${p.number}" title="Read the diff here">± View diff</button>`}${R.on ? '' : ext(p.url, `Open on ${forgeName(p)}`, '', `Open on ${forgeName(p)}`)}</div>`;
     } else if (t.type === 'repo' || t.type === 'repo-prs') {
       const r = snap.repos.find((x) => x.id === t.id || x.slug === t.id);
       if (!r) return inspect(null);
@@ -349,9 +354,9 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
         <div class="insp-sec">Agents</div><div class="mini-list">${agents.map((a) => `<div data-t='${esc(JSON.stringify({ type: 'agent', id: a.id }))}'><span class="dot" style="background:${hex(STATE_COLOR[a.state] || 0x888888)}"></span>${esc(R.agent(a.name))} <span style="color:#8b93a3">· ${a.state}</span></div>`).join('')}</div>`;
     } else if (t.type === 'lost') {
       const lost = snap.prs.filter((p) => p.health === 'lost' && (t.id === '*' || p.repo === t.id)).sort((a, b) => b.idleH - a.idleH);
-      html = `<div class="insp-kind">lost &amp; found</div><div class="insp-title">${lost.length} PRs nobody owns${t.id !== '*' ? ` in ${esc(R.repo(t.id.split('/')[1]))}` : ''}</div>
+      html = `<div class="insp-kind">lost &amp; found</div><div class="insp-title">${lost.length} PRs nobody owns${t.id !== '*' ? ` in ${esc(R.repo(slugName(t.id)))}` : ''}</div>
         <p style="color:#8b93a3">Open, not drafts, no session or subagent on the branch, no worktree, and no bus or queue mention in 24 h. Close them, adopt them, or hand them to a session.</p>
-        <div class="mini-list">${lost.map((p) => `<div data-t='${esc(JSON.stringify({ type: 'pr', id: p.id }))}'><span class="dot" style="background:#ff4d4f"></span><span>${esc(R.repo(p.repo.split('/')[1]))}#${p.number} ${esc(R.text(p.title))} <span style="color:#8b93a3">· ${Math.round(p.idleH / 24)} d</span></span></div>`).join('')}</div>`;
+        <div class="mini-list">${lost.map((p) => `<div data-t='${esc(JSON.stringify({ type: 'pr', id: p.id }))}'><span class="dot" style="background:#ff4d4f"></span><span>${esc(R.repo(slugName(p.repo)))}#${p.number} ${esc(R.text(p.title))} <span style="color:#8b93a3">· ${Math.round(p.idleH / 24)} d</span></span></div>`).join('')}</div>`;
     } else if (t.type === 'docs') {
       const stuck = snap.docs.filter((d) => d.stuck);
       html = `<div class="insp-kind">design office</div><div class="insp-title">${stuck.length} stuck design records</div>
@@ -384,7 +389,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
     } else if (t.type === 'merged') {
       const m = snap.merged.find((x) => x.id === t.id);
       if (!m) return inspect(null);
-      html = `<div class="insp-kind">shipped today</div><div class="insp-title">#${m.number} ${esc(R.text(m.title))}</div>${kv([['merged', ago(m.mergedAt)], ['author', esc(R.agent(m.author || ''))], ['branch', esc(R.text(m.branch))]])}${R.on ? '' : link(m.url, 'Open on GitHub ↗')}`;
+      html = `<div class="insp-kind">shipped today</div><div class="insp-title">#${m.number} ${esc(R.text(m.title))}</div>${kv([['merged', ago(m.mergedAt)], ['author', esc(R.agent(m.author || ''))], ['branch', esc(R.text(m.branch))]])}${R.on ? '' : link(m.url, `Open on ${forgeName(m)} ↗`)}`;
     } else if (t.type === 'heavy') {
       const hv = snap.heavy || {};
       const s = hv.slot;
@@ -423,10 +428,10 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
       const order = ['lost', 'red', 'conflict', 'bot', 'draft', 'ok'];
       const groups = order.map((h) => [h, all.filter((p) => p.health === h)]).concat([['other', all.filter((p) => !order.includes(p.health))]]).filter(([, l]) => l.length);
       const rr = slug && repoOf(slug);
-      html = `<div class="insp-kind">${slug ? `${lk(rr ? { type: 'repo', id: rr.id } : null, esc(R.repo(slug.split('/')[1])))} · pull requests` : 'GitHub port'}</div><div class="insp-title">${all.length} ${only ? `${{ conflict: 'in conflict', red: 'red', lost: 'lost', draft: 'draft', bot: 'bot' }[only] ? '' : `${only} `}` : 'open '}PR${all.length === 1 ? '' : 's'}${only ? ` ${{ conflict: 'in conflict', red: 'with failing checks', lost: 'nobody holds', draft: 'in draft', bot: 'from bots' }[only] || ''}` : ''}</div>
+      html = `<div class="insp-kind">${slug ? `${lk(rr ? { type: 'repo', id: rr.id } : null, esc(R.repo(slugName(slug))))} · pull requests` : 'GitHub port'}</div><div class="insp-title">${all.length} ${only ? `${{ conflict: 'in conflict', red: 'red', lost: 'lost', draft: 'draft', bot: 'bot' }[only] ? '' : `${only} `}` : 'open '}PR${all.length === 1 ? '' : 's'}${only ? ` ${{ conflict: 'in conflict', red: 'with failing checks', lost: 'nobody holds', draft: 'in draft', bot: 'from bots' }[only] || ''}` : ''}</div>
         ${slug ? `<div class="chips">${only ? chipT({ type: 'prs', id: slug }, 'show all of them') : ''}${ext(ghUrl(slug, '/pulls'), 'Open on GitHub')}${chipT({ type: 'repo-prs', id: slug }, 'Go to its dock')}</div>` : ''}
         <div class="chips">${groups.map(([h, l]) => chip(`${l.length} ${h}`, h === 'ok' ? 'good' : h === 'lost' || h === 'red' ? 'bad' : h === 'conflict' ? 'warn' : '')).join('')}</div>
-        ${groups.map(([h, l]) => `<div class="insp-sec">${h} · ${l.length}</div><div class="mini-list">${l.slice(0, 40).map((p) => `<div data-t="${T({ type: 'pr', id: p.id })}"><span class="dot" style="background:${hex(HEALTH_COLOR[p.health] || 0x4ade80)}"></span><span>${esc(R.repo(p.repo.split('/')[1]))}#${p.number} ${esc(R.text(p.title))} <span style="color:#8b93a3">· ${ago(p.updatedAt)}</span></span></div>`).join('')}</div>`).join('')}`;
+        ${groups.map(([h, l]) => `<div class="insp-sec">${h} · ${l.length}</div><div class="mini-list">${l.slice(0, 40).map((p) => `<div data-t="${T({ type: 'pr', id: p.id })}"><span class="dot" style="background:${hex(HEALTH_COLOR[p.health] || 0x4ade80)}"></span><span>${esc(R.repo(slugName(p.repo)))}#${p.number} ${esc(R.text(p.title))} <span style="color:#8b93a3">· ${ago(p.updatedAt)}</span></span></div>`).join('')}</div>`).join('')}`;
     } else if (t.type === 'merged-list') {
       const list = [...snap.merged].sort((a, b) => b.mergedAt - a.mergedAt);
       html = `<div class="insp-kind">shipped today</div><div class="insp-title">${list.length} merged</div>
@@ -665,9 +670,9 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
     const out = { name: NAMES[t.type] || t.type };
     if (t.type === 'agent') { const a = snap.agents.find((x) => x.id === t.id); if (a) Object.assign(out, { name: R.agent(a.name), copy: a.name, path: a.cwd, ticker: true, noteTo: a.remote ? null : a }); }
     else if (t.type === 'sub') { const a = snap.agents.find((x) => t.id.startsWith(`${x.id}/`)); const sb = a?.subagents?.find((x) => `${a.id}/${x.id}` === t.id); if (sb) Object.assign(out, { name: R.text(sb.description), branch: sb.branch, path: sb.worktreePath, parent: { type: 'agent', id: a.id } }); }
-    else if (t.type === 'pr') { const pr = snap.prs.find((x) => x.id === t.id); if (pr) Object.assign(out, { name: `${R.repo(pr.repo.split('/')[1])}#${pr.number}`, copy: `${pr.repo}#${pr.number}`, url: pr.url, branch: pr.branch, checkout: `gh pr checkout ${pr.number} -R ${pr.repo}`, repo: repoT(pr.repo), diff: { repo: pr.repo, number: pr.number } }); }
-    else if (t.type === 'merged') { const m = snap.merged.find((x) => x.id === t.id); if (m) Object.assign(out, { name: `#${m.number} ${R.text(m.title)}`, url: m.url, branch: m.branch }); }
-    else if (t.type === 'repo' || t.type === 'repo-prs') { const r = repoOf(t.id); if (r) Object.assign(out, { name: R.repo(r.name), copy: r.slug || r.name, url: r.slug ? `https://github.com/${r.slug}` : null, path: r.path, ticker: true, other: t.type === 'repo' ? (r.slug ? { type: 'repo-prs', id: r.slug, label: 'Go to its GitHub dock' } : null) : { type: 'repo', id: r.id, label: 'Go to its workcell' } }); }
+    else if (t.type === 'pr') { const pr = snap.prs.find((x) => x.id === t.id); if (pr) Object.assign(out, { name: `${R.repo(slugName(pr.repo))}#${pr.number}`, copy: `${pr.repo}#${pr.number}`, url: pr.url, forge: forgeName(pr), branch: pr.branch, checkout: checkoutCmd(pr), repo: repoT(pr.repo), diff: isGitlab(pr) ? null : { repo: pr.repo, number: pr.number } }); }
+    else if (t.type === 'merged') { const m = snap.merged.find((x) => x.id === t.id); if (m) Object.assign(out, { name: `#${m.number} ${R.text(m.title)}`, url: m.url, forge: forgeName(m), branch: m.branch }); }
+    else if (t.type === 'repo' || t.type === 'repo-prs') { const r = repoOf(t.id); if (r) Object.assign(out, { name: R.repo(r.name), copy: r.slug || r.name, url: repoUrl(r), forge: forgeName(r), path: r.path, ticker: true, other: t.type === 'repo' ? (r.slug ? { type: 'repo-prs', id: r.slug, label: `Go to its ${forgeName(r)} dock` } : null) : { type: 'repo', id: r.id, label: 'Go to its workcell' } }); }
     else if (t.type === 'machine') { const m = snap.machines.find((x) => x.id === t.id); if (m) Object.assign(out, { name: R.host(m.name), copy: m.id, ticker: true }); }
     else if (t.type === 'worktree') { const r = snap.repos.find((x) => x.worktrees?.some((w) => w.path === t.id)); const w = r?.worktrees.find((x) => x.path === t.id); if (w) Object.assign(out, { name: R.text(w.name), branch: w.branch, path: w.path, repo: { type: 'repo', id: r.id } }); }
     else if (t.type === 'doc') { const d = snap.docs.find((x) => x.id === t.id); if (d) Object.assign(out, { name: `${d.kind.toUpperCase()} ${d.number}`, copy: `${d.kind.toUpperCase()} ${d.number} ${d.title}`, path: d.file }); }
@@ -706,7 +711,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
       d.noteTo && { icon: '✉', label: `Write to ${R.agent(d.noteTo.name)}…`, disabled: sendBlock, run: () => dispatch.open({ re: `hello:${d.noteTo.name}`, title: `Note to ${d.noteTo.name}`, text: '', suggest: d.noteTo.name, repo: d.noteTo.repo }, recipients(snap, { suggest: d.noteTo.name, repo: d.noteTo.repo }), d.noteTo.name) },
       (d.url || d.copy || d.branch || d.path || d.checkout) && '-',
       d.diff && !R.on && { icon: '±', label: 'View diff', run: () => openDiff(d.diff.repo, d.diff.number) },
-      d.url && !R.on && { icon: '↗', label: 'Open on GitHub', run: () => window.open(d.url, '_blank', 'noopener') },
+      d.url && !R.on && { icon: '↗', label: `Open on ${d.forge || 'GitHub'}`, run: () => window.open(d.url, '_blank', 'noopener') },
       d.copy && { icon: '⎘', label: 'Copy name', run: () => copy(R.on ? d.name : d.copy, 'the name') },
       d.branch && !R.on && { icon: '⎇', label: 'Copy branch', run: () => copy(d.branch, 'the branch') },
       d.checkout && !R.on && { icon: '⌥', label: 'Copy checkout command', run: () => copy(d.checkout, 'the checkout command') },

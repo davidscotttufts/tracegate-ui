@@ -2,6 +2,7 @@
 // every action (views, walk, tour, replay, sound, privacy…). Enter goes there; Tab opens what you can
 // do with it; a leading ">" lists actions only.
 import { R } from './names.js';
+import { repoName } from './forge.js';
 import { esc, hex, STATE_COLOR, HEALTH_COLOR, DOC_COLOR, repoColor } from './palette.js';
 
 const $ = (s) => document.querySelector(s);
@@ -35,7 +36,7 @@ export function createCommand({ snapshot, select, menu, actions }) {
     for (const a of s.agents) for (const x of (a.subagents || []).filter((v) => !v.finished)) add('Bees', R.text(x.description), `subagent of ${R.agent(a.name)}`, '#d8ccb4', { type: 'sub', id: `${a.id}/${x.id}` });
     for (const r of s.repos) add('Cells', R.repo(r.name), `${s.prs.filter((p) => p.repo === r.slug).length} open PRs${r.family ? ` · v${r.family.version}` : ''}`, hex(repoColor(r.id)), { type: 'repo', id: r.id }, r.slug || '');
     for (const m of s.machines) add('Hives', R.host(m.name), m.local ? 'this machine' : m.online ? 'via the bus' : 'quiet', m.online ? '#6ee08a' : '#6b7280', { type: 'machine', id: m.id });
-    for (const p of s.prs) add('Pull requests', `${R.repo(p.repo.split('/')[1])}#${p.number}`, R.text(p.title), hex(HEALTH_COLOR[p.health] || 0x4ade80), { type: 'pr', id: p.id }, `${p.health} ${R.on ? '' : p.branch || ''}`);
+    for (const p of s.prs) add('Pull requests', `${R.repo(repoName(p.repo))}#${p.number}`, R.text(p.title), hex(HEALTH_COLOR[p.health] || 0x4ade80), { type: 'pr', id: p.id }, `${p.health} ${R.on ? '' : p.branch || ''}`);
     for (const m of s.merged) add('Shipped today', `${R.repo(String(m.repo).split('/').pop())}#${m.number}`, R.text(m.title), '#c9861a', { type: 'merged', id: m.id });
     for (const d of s.docs) add('ADRs & RFCs', `${d.kind.toUpperCase()} ${d.number}`, `${R.text(d.title)} · ${d.status}`, hex(DOC_COLOR[d.status] || 0x7b8494), { type: 'doc', id: d.id });
     for (const [k, f] of Object.entries(s.feeds || {})) add('Feeds', f.label || k, f.ok ? 'live' : f.reason || 'offline', f.ok ? '#6ee08a' : '#ff5a4a', { type: 'feed', id: k });

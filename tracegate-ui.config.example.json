@@ -16,5 +16,6 @@
   "allowSend": false,
   "allowSettings": false,
   "sender": "tracegate-ui",
-  "plugins": []
+  "plugins": [],
+  "providers": {}
 }

@@ -1,0 +1,17 @@
+[
+  { "id": 9012, "iid": 12, "project_id": 77, "title": "Add rate limits to the export API", "state": "opened",
+    "created_at": "NOW-50h", "updated_at": "NOW-6h", "source_branch": "api-3f/rate-limits", "target_branch": "main",
+    "author": { "id": 1, "username": "dana", "name": "Dana" }, "draft": false, "work_in_progress": false,
+    "merge_status": "can_be_merged", "detailed_merge_status": "mergeable", "has_conflicts": false,
+    "labels": ["api", "backend"], "web_url": "https://gitlab.example.com/platform/backend/api/-/merge_requests/12" },
+  { "id": 9013, "iid": 13, "project_id": 77, "title": "Draft: move sessions to Redis", "state": "opened",
+    "created_at": "NOW-30h", "updated_at": "NOW-2h", "source_branch": "sessions-redis", "target_branch": "main",
+    "author": { "id": 2, "username": "lee", "name": "Lee" }, "draft": true, "work_in_progress": true,
+    "merge_status": "cannot_be_merged", "detailed_merge_status": "conflict", "has_conflicts": true,
+    "labels": [], "web_url": "https://gitlab.example.com/platform/backend/api/-/merge_requests/13" },
+  { "id": 9014, "iid": 14, "project_id": 77, "title": "Upgrade the ORM", "state": "opened",
+    "created_at": "NOW-20h", "updated_at": "NOW-1h", "source_branch": "renovate/orm-5.x", "target_branch": "main",
+    "author": { "id": 3, "username": "renovate-bot", "name": "Renovate Bot" }, "draft": false,
+    "merge_status": "can_be_merged", "detailed_merge_status": "not_approved", "has_conflicts": false,
+    "labels": ["dependencies"], "web_url": "https://gitlab.example.com/platform/backend/api/-/merge_requests/14" }
+]

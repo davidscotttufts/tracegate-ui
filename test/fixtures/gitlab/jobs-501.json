@@ -1,0 +1,6 @@
+[
+  { "id": 1, "name": "lint", "stage": "test", "status": "success", "allow_failure": false },
+  { "id": 2, "name": "unit", "stage": "test", "status": "success", "allow_failure": false },
+  { "id": 3, "name": "coverage-report", "stage": "report", "status": "failed", "allow_failure": true },
+  { "id": 4, "name": "deploy-review", "stage": "deploy", "status": "manual", "allow_failure": true }
+]

@@ -17,13 +17,38 @@ import { collectBus, normalizeHost, localHostName, configureHosts } from './bus.
 import { collectDeployTargets } from './deploytargets.mjs';
 import { loadPlugins } from './plugins.mjs';
 import { deliveryOf, isReady, span } from './delivery.mjs';
+import { repoName, providerOf, authHint } from '../public/js/forge.js';
 
 // Names that mean a non-Claude agent when they appear in a note. Common words ("cursor") are left out:
 // they appear in ordinary feature titles.
 const EXTERNAL_AGENTS = ['devin', 'codex', 'jules'];
 
 /** The GitHub repos to ask about, each once: several clones of one repo share its PRs. */
-export const githubSlugs = (repos) => [...new Set([...repos].map((r) => r?.slug).filter(Boolean))];
+export const githubSlugs = (repos) => [...new Set([...repos].filter((r) => providerOf(r) === 'github').map((r) => r?.slug).filter(Boolean))];
+
+/**
+ * Every forge's repos as one list, each tagged with its provider: GitHub's from the built-in feed
+ * (data.github), the others from plugins (api.setForge). Each entry is { slug, provider, host?, open,
+ * merged, lastMergedAt?, error? }, and each PR in it has the same shape as a GitHub one.
+ */
+export function forgeRepos(data) {
+  const out = (data.github || []).map((g) => (g.provider ? g : { ...g, provider: 'github' }));
+  for (const [provider, repos] of data.forges || []) for (const g of repos || []) out.push({ ...g, provider: g.provider || provider });
+  return out;
+}
+
+/**
+ * A local clone of a repo another forge serves (git.mjs leaves `slug` to GitHub) takes that forge's slug,
+ * so its worktrees and branches meet its PRs. Matched on the remote's host and project path.
+ */
+export function adoptForgeSlugs(repos, forges) {
+  const byRemote = new Map(forges.filter((g) => g.provider !== 'github').map((g) => [`${(g.host || '').toLowerCase().replace(/:\d+$/, '')}/${g.slug.toLowerCase()}`, g]));
+  return repos.map((r) => {
+    if (r.slug || !r.remote) return r;
+    const g = byRemote.get(`${r.remote.host}/${r.remote.path.toLowerCase()}`);
+    return g ? { ...r, id: g.slug, slug: g.slug, name: repoName(g.slug), owner: g.slug.split('/')[0], provider: g.provider, host: g.host } : r;
+  });
+}
 
 // With no page open nobody is looking, so every feed runs this many times less often.
 const UNWATCHED = 10;
@@ -51,7 +76,7 @@ export function createCollector(config) {
     tracegate: { every: 120000, label: 'Tracegate fleet' },
     attest: { every: 600000, label: 'Attestations' },
   };
-  const data = { sessions: [], messages: [], repos: new Map(), docs: new Map(), github: [], bus: { events: [], queue: null }, queue: { log: [], slots: [] }, machine: null, fleet: [], tracegate: null, attest: new Map(), deploy: null, deployRoot: null };
+  const data = { sessions: [], messages: [], repos: new Map(), docs: new Map(), github: [], bus: { events: [], queue: null }, queue: { log: [], slots: [] }, machine: null, fleet: [], tracegate: null, attest: new Map(), deploy: null, deployRoot: null, forges: new Map() };
   const status = Object.fromEntries(Object.keys(feeds).map((k) => [k, { ok: null, at: null, ms: null, reason: null, label: feeds[k].label }]));
   const rootCache = new Map();
   let repoRoots = [];
@@ -189,6 +214,14 @@ export function createCollector(config) {
       if (typeof fn !== 'function') throw new Error('setSender: a function');
       sender = { fn, label };
     },
+    // Pull requests from a forge other than GitHub (GitLab, Gitea, ...): replaces this provider's repos.
+    // repos: [{ slug, host?, open: [pr], merged: [merged], lastMergedAt?, error? }], each pr shaped like a
+    // GitHub one (see collector/github.mjs) with `number`, `branch`, `ci`, `mergeable` and `url`.
+    setForge(provider, repos) {
+      if (!/^[a-z][a-z0-9-]{1,19}$/.test(provider) || provider === 'github') throw new Error(`setForge: a provider name other than "github", not "${provider}"`);
+      if (!Array.isArray(repos)) throw new Error('setForge: an array of repos');
+      data.forges.set(provider, repos.map((g) => ({ ...g, provider })));
+    },
   };
   let sender = null;
   let pluginsDone = false;
@@ -260,9 +293,9 @@ export function mergeClones(list) {
 
 export function buildSnapshot({ host, data, status, config }) {
   const now = Date.now();
-  const { repos, byPath: repoByPath } = mergeClones([...data.repos.values()]);
+  const forges = forgeRepos(data);
+  const { repos, byPath: repoByPath } = mergeClones(adoptForgeSlugs([...data.repos.values()], forges));
   const repoBySlug = new Map(repos.filter((r) => r.slug).map((r) => [r.slug, r]));
-  const ghBySlug = new Map((data.github || []).map((g) => [g.slug, g]));
 
   // ----- machines and agents ------------------------------------------------------------------
   const machines = new Map();
@@ -342,7 +375,7 @@ export function buildSnapshot({ host, data, status, config }) {
   // One bus serves every repo, so "#1250" alone does not say whose PR it is. Mentions are keyed by
   // slug: "app#1250" and "App #1250" resolve by name; a bare number counts only when exactly one repo
   // has an open PR with it.
-  const resolver = prResolver(data.github || [], config.repoAliases);
+  const resolver = prResolver(forges, config.repoAliases);
   const mentioned = new Map(); // "owner/repo#123" -> latest mention
   const mention = (refs, at) => { for (const k of refs) mentioned.set(k, Math.max(mentioned.get(k) || 0, at || 0)); };
   for (const l of data.queue.log || []) mention(resolver(l.text), l.at);
@@ -352,8 +385,9 @@ export function buildSnapshot({ host, data, status, config }) {
 
   const prs = [];
   const merged = [];
-  for (const g of data.github || []) {
-    for (const p of g.open) {
+  for (const g of forges) {
+    for (const p0 of g.open || []) {
+      const p = { ...p0, provider: g.provider, ...(g.host ? { host: g.host } : {}) };
       const repo = repoBySlug.get(p.repo);
       const wt = repo?.worktrees.find((w) => w.branch === p.branch) || null;
       // Branch prefixes name their session ("api-3f/status", "web-7d/hero").
@@ -374,11 +408,11 @@ export function buildSnapshot({ host, data, status, config }) {
       const readyWaiting = ready && p.mergeable === 'MERGEABLE' && idleH >= (config.readyWaitHours ?? 4);
       prs.push({ ...p, worktree: wt?.path || null, owner, ownerHint, lastMention, idleH: Math.round(idleH * 10) / 10, tracked, health, ready, readyWaiting });
     }
-    merged.push(...g.merged);
+    merged.push(...(g.merged || []).map((m) => ({ ...m, provider: g.provider, ...(g.host ? { host: g.host } : {}) })));
   }
 
   // ----- is finished work getting out? --------------------------------------------------------
-  const delivery = deliveryOf({ prs, github: data.github || [], runs, now, stallHours: config.stallHours ?? 3, busOk: status.bus?.ok !== false, nameOf: prettyHost });
+  const delivery = deliveryOf({ prs, github: forges, runs, now, stallHours: config.stallHours ?? 3, busOk: status.bus?.ok !== false, nameOf: prettyHost });
 
   // ----- design records ---------------------------------------------------------------------
   // ADRs travel with forks: the same decision file lives in a platform repo and every product built
@@ -421,7 +455,7 @@ export function buildSnapshot({ host, data, status, config }) {
   events.sort((a, b) => a.at - b.at);
 
   // ----- alarms -----------------------------------------------------------------------------
-  const alarms = deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machines, runs, delivery, family: familyOf(config.family, new Map((data.fleet || []).map((f) => [f.slug, f]))) });
+  const alarms = deriveAlarms({ now, host, agents, prs, docs, repos, status, data, forges, machines, runs, delivery, family: familyOf(config.family, new Map((data.fleet || []).map((f) => [f.slug, f]))) });
 
   // Shape repos for drawing: keep worktrees bounded.
   const repoOut = repos.map((r) => ({
@@ -434,10 +468,12 @@ export function buildSnapshot({ host, data, status, config }) {
     docCounts: docCounts[r.id] || null,
     attestation: data.attest?.get?.(r.path) || null,
     machine: host,
+    provider: r.slug ? providerOf(r) : null,
+    ...(r.host ? { host: r.host } : {}),
     openPrs: prs.filter((p) => p.repo === r.slug).length,
   }));
-  // Repos that appear only on GitHub (no checkout here) still deserve a rack in the warehouse.
-  for (const g of data.github || []) if (!repoBySlug.has(g.slug)) repoOut.push({ id: g.slug, name: g.slug.split('/')[1], slug: g.slug, worktrees: [], remoteOnly: true });
+  // Repos that appear only on a forge (no checkout here) still deserve a rack in the warehouse.
+  for (const g of forges) if (!repoBySlug.has(g.slug)) repoOut.push({ id: g.slug, name: repoName(g.slug), slug: g.slug, provider: g.provider, ...(g.host ? { host: g.host } : {}), worktrees: [], remoteOnly: true });
   // GitHub's own view of each repo, and the white-label family (products that carry a platform's
   // VERSION: copies, not forks, so GitHub's fork graph does not know them).
   const fleetBySlug = new Map((data.fleet || []).map((f) => [f.slug, f]));
@@ -482,12 +518,13 @@ export function buildSnapshot({ host, data, status, config }) {
   return snap;
 }
 
-function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machines, runs = [], delivery = [], family = null }) {
+function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, forges = forgeRepos(data), machines, runs = [], delivery = [], family = null }) {
   const alarms = [];
   const add = (severity, kind, title, detail, target, group) => alarms.push({ id: `${kind}:${target?.id || title}`, severity, kind, title, detail, target, at: now, ...group });
 
   for (const [k, s] of Object.entries(status)) {
-    if (s.ok === false) add(k === 'bus' || k === 'github' ? 'warn' : 'info', 'feed', `${s.label} feed offline`, s.reason || 'unavailable', { type: 'feed', id: k });
+    // A forge feed (GitHub's, or a plugin's that called setForge) going dark hides PRs: that is a warning.
+    if (s.ok === false) add(k === 'bus' || k === 'github' || data.forges?.has?.(k) ? 'warn' : 'info', 'feed', `${s.label} feed offline`, [s.reason || 'unavailable', data.forges?.has?.(k) ? authHint(k) : ''].filter(Boolean).join(' · '), { type: 'feed', id: k });
   }
   for (const a of agents) {
     if (a.state === 'stalled') add('warn', 'stalled', `${a.name} looks stuck`, `Busy, but no transcript activity for ${Math.round((now - a.lastActivity) / MIN)} min`, { type: 'agent', id: a.id });
@@ -498,10 +535,10 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
   for (const d of delivery) {
     if (d.state !== 'stalled') continue;
     stalled.add(d.slug);
-    add(d.ready >= 5 || d.stalledMs >= 12 * HOUR ? 'critical' : 'warn', 'delivery-stalled', `${d.slug.split('/')[1]}: nothing merged for ${span(now - (d.lastMergeAt || d.oldestReadyAt))}, ${d.ready} PR${d.ready === 1 ? '' : 's'} ready`, d.why, { type: 'repo-prs', id: d.slug });
+    add(d.ready >= 5 || d.stalledMs >= 12 * HOUR ? 'critical' : 'warn', 'delivery-stalled', `${repoName(d.slug)}: nothing merged for ${span(now - (d.lastMergeAt || d.oldestReadyAt))}, ${d.ready} PR${d.ready === 1 ? '' : 's'} ready`, d.why, { type: 'repo-prs', id: d.slug });
   }
   for (const p of prs) {
-    const rname = p.repo.split('/')[1];
+    const rname = repoName(p.repo);
     if (p.health === 'lost') add('critical', 'lost-pr', `Lost PR ${rname}#${p.number}`, `No owner, no worktree, no bus/queue mention; idle ${Math.round(p.idleH / 24)} d: ${p.title}`, { type: 'pr', id: p.id },
       { group: `lost:${p.repo}`, groupTitle: `{n} lost PRs in ${rname}`, groupTarget: { type: 'lost', id: p.repo } });
     else if (p.health === 'unattended') add('warn', 'bot-pr', `Bot PR ${rname}#${p.number} unattended`, `${p.author}: ${p.title} · idle ${Math.round(p.idleH / 24)} d`, { type: 'pr', id: p.id },
@@ -527,10 +564,12 @@ function deriveAlarms({ now, host, agents, prs, docs, repos, status, data, machi
   // One card per red PR (not per run: a PR that went red twice is one problem, said twice), until a
   // later gate merges it or GitHub shows it merged or closed some other way.
   const recent = runs.filter((x) => now - (x.endedAt || x.startedAt) < 12 * HOUR);
-  const githubOk = status.github?.ok === true && (data.github || []).length > 0;
+  // Every forge whose PRs are open here must be current before a red can be called fixed by its absence.
+  const githubCurrent = (status.github?.ok === true && (data.github || []).length > 0) || !githubSlugs(data.repos.values()).length;
+  const githubOk = githubCurrent && [...(data.forges || new Map()).keys()].every((k) => status[k]?.ok === true) && forges.length > 0;
   for (const g of stillRed(groupReds(recent, now).filter((x) => x.kind === 'gate'), { open: prs, githubOk })) {
     const where = g.hosts.map(prettyHost).join(' and ');
-    const label = g.repo ? `${g.repo.split('/')[1]}#${g.number}` : g.number != null ? `#${g.number}` : g.lastRun.result || 'a gate';
+    const label = g.repo ? `${repoName(g.repo)}#${g.number}` : g.number != null ? `#${g.number}` : g.lastRun.result || 'a gate';
     add('critical', 'red-gate', `Gate RED for ${label} on ${where}${g.count > 1 ? ` · ${g.count}×` : ''}`,
       `${g.results.slice(-2).join(' · ') || 'no result text'}${g.regating ? ' · re-gating now' : ''}`, { type: 'red', id: g.ref });
   }
@@ -622,7 +661,7 @@ export function prResolver(github, aliases = {}) {
   const byName = new Map();
   const byNumber = new Map();
   for (const g of github) {
-    const name = g.slug.split('/')[1].toLowerCase();
+    const name = repoName(g.slug).toLowerCase();
     byName.set(name, g.slug);
     byName.set(g.slug.toLowerCase(), g.slug);
     for (const p of g.open || []) byNumber.set(p.number, byNumber.has(p.number) ? null : g.slug);
