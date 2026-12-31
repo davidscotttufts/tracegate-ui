@@ -53,7 +53,8 @@ Everything has a default, so no config file is fine. When you want one, it is th
 | `tracegate` | `tracegate` | the tracegate CLI, or a path to its `cli.mjs` |
 | `allowSend` | `false` | let the page post notes to agents on the release bus (below) |
 | `allowSettings` | same as `allowSend` | let the page change pool settings: which device deploys which project (below) |
-| `plugins` | `[]` | your own feeds (below) |
+| `plugins` | `[]` | your own feeds (below), or a bundled one by name: `["gitlab"]` |
+| `providers.gitlab` | none | GitLab merge requests, with the bundled `gitlab` plugin: `{ "host", "projects", "openLimit", "mergedLimit", "detailLimit" }` ([GitLab](#gitlab)) |
 | `port` | 4777 | also `PORT` |
 
 ## Is work getting out?
@@ -102,11 +103,46 @@ times less often, and the dashboard says so. At most three network commands (`gh
   `git push`, so any CI can publish one. A repo's card says whether its default branch's head is attested,
   by which lanes, and signed or not.
 
-Other CI providers can come in as plugins (below) or as built-in feeds later; contributions welcome.
+- **GitLab.** Merge requests, their pipelines and approvals, from gitlab.com or your own GitLab, with the
+  bundled `gitlab` plugin ([below](#gitlab)).
+
+Other forges and CI providers come in as plugins: the GitLab one is the example to copy. Contributions welcome.
+
+## GitLab
+
+```json
+"plugins": ["gitlab"],
+"providers": { "gitlab": { "host": "gitlab.example.com", "projects": ["platform/backend/api"] } }
+```
+
+Each open merge request is a PR on the floor, beside GitHub's: its pipeline's jobs are its checks (a job
+allowed to fail, and a manual job nobody has to press, count as neutral), a conflict is a conflict, its
+approvals are its review, and its clone's worktrees and branches are matched to it. It raises the same
+alarms (lost, red, conflicts, waiting to merge, nothing merging) and writes the same briefs, with `glab`
+commands in place of `gh` ones.
+
+| Key | Default | |
+|---|---|---|
+| `host` | `gitlab.com` | the GitLab server |
+| `projects` | `[]` | project paths, nested groups and all. Clones under `devRoot` whose origin is on `host` are read too, so this can stay empty |
+| `openLimit`, `mergedLimit` | 1000, 1000 | open MRs, and MRs merged in the last day, read per project |
+| `detailLimit` | 100 | open MRs per project whose pipeline and approvals are read, newest first (three calls each; an unchanged MR is re-read every 10 minutes) |
+
+Sign-in is never stored in the config (the plugin refuses a `token` there). With the `glab` CLI on `PATH`,
+its own login is used (`glab auth login`, or `GITLAB_TOKEN`). Without it, Tracegate UI asks GitLab's REST
+API directly with `GITLAB_TOKEN` from its environment (a `read_api` token is enough), or anonymously, which
+sees only public projects.
+
+Not there yet: the diff view (GitLab MRs open on GitLab), commit statuses posted by local gates, and a
+mention of a nested project by its full path in bus notes (use its last part: `api#12`). The plugin is
+tested against handwritten fixtures shaped from GitLab's API documentation
+([`test/fixtures/gitlab`](test/fixtures/gitlab)), **not yet against a live GitLab server**: reports welcome.
 
 ## Plugins
 
-A plugin is a module that adds a feed or replaces a built-in one, and may decorate each snapshot:
+A plugin is a module that adds a feed or replaces a built-in one, and may decorate each snapshot. For
+another forge, start from [`plugins/gitlab.mjs`](plugins/gitlab.mjs): it reads the forge, shapes each merge
+request like a GitHub PR record, and hands them to `api.setForge`.
 
 ```js
 // my-builds.mjs, listed in the config as "plugins": ["./my-builds.mjs"]
@@ -129,6 +165,7 @@ export default function setup(api) {
 | `builtin(name)` | the built-in feed you are replacing, to call first and extend: a plugin can add a second bus without losing tracegate's |
 | `decorate(fn)` | change each snapshot: agents that listen, who relays notes, extra machines or alarms |
 | `setSender(fn, { label })` | how the page's notes are sent, when not with `tracegate bus note`: `fn({ note, dryRun })` |
+| `setForge(provider, repos)` | pull requests from a forge other than GitHub: `repos` is `[{ slug, host, open, merged, lastMergedAt }]`, each PR shaped like GitHub's (`number`, `title`, `branch`, `base`, `author`, `createdAt`, `updatedAt`, `draft`, `mergeable`, `review`, `ci`, `checks`, `url`). Name your feed after the provider, so an offline feed is a warning with its sign-in hint, and a red gate is not called fixed while that forge cannot be read |
 
 A plugin that fails to load shows as an offline feed, never stops the server. Plugins run with the
 server's rights: load only code you trust.

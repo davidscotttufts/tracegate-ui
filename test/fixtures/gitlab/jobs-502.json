@@ -1,0 +1,5 @@
+[
+  { "id": 5, "name": "lint", "stage": "test", "status": "success", "allow_failure": false },
+  { "id": 6, "name": "unit", "stage": "test", "status": "failed", "allow_failure": false },
+  { "id": 7, "name": "e2e", "stage": "test", "status": "canceled", "allow_failure": false }
+]

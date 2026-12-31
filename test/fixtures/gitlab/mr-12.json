@@ -1,0 +1,2 @@
+{ "iid": 12, "title": "Add rate limits to the export API", "detailed_merge_status": "mergeable", "has_conflicts": false,
+  "head_pipeline": { "id": 501, "status": "success", "sha": "a1b2c3d", "web_url": "https://gitlab.example.com/platform/backend/api/-/pipelines/501" } }

@@ -20,6 +20,18 @@ export function slugFromRemote(url) {
   return m ? m[1] : null;
 }
 
+/**
+ * Any remote's host and project path, for forges other than GitHub (a GitLab project can sit in nested
+ * groups: "group/sub/project"). `slug` stays GitHub's alone, so the GitHub feed never asks about these.
+ *   https://gitlab.example.com/group/sub/proj.git  git@gitlab.com:group/proj.git  ssh://git@host:2222/g/p
+ */
+export function remoteOf(url) {
+  const u = String(url || '').trim();
+  const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/i.exec(u);
+  if (!m || !m[2].includes('/')) return null;
+  return { host: m[1].toLowerCase(), path: m[2].replace(/^\/+/, '') };
+}
+
 /** Main checkouts under devRoot whose git activity is recent. */
 export async function discoverRepos(devRoot, { sinceMs = 3 * 24 * HOUR } = {}) {
   const entries = await readdir(devRoot, { withFileTypes: true }).catch(() => []);
@@ -106,6 +118,8 @@ export async function collectRepo(root) {
     id: slug || path.basename(root),
     name: slug ? slug.split('/')[1] : path.basename(root),
     slug,
+    provider: slug ? 'github' : null,
+    remote: slug ? null : remoteOf(remote),
     owner: slug ? slug.split('/')[0] : null,
     path: root,
     defaultBranch,

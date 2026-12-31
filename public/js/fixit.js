@@ -3,6 +3,7 @@
 // Notes ask; they never approve. Every prompt ends by asking the agent to say what it will do first.
 
 import { groupReds, redBriefs, firstMove } from './reds.js';
+import { closeCmd, authHint } from './forge.js';
 
 const MAX_BUS = 1900;
 // Room kept for the relay request a release manager gets on top of the brief (see relay-text.js).
@@ -31,7 +32,7 @@ function prTask(p) {
     re: prRef(p),
     title: `${verb} ${prRef(p)}`,
     text: [`${verb} ${prRef(p)} "${p.title}".`, prLine(p).slice(2) + (p.url ? ` ${p.url}` : ''), how, ASK].join('\n'),
-    close: p.health === 'lost' || p.health === 'unattended' ? `gh pr close ${p.number} -R ${p.repo} --comment "Closing: no owner and idle ${days(p.idleH)} days. Reopen if still needed."` : null,
+    close: p.health === 'lost' || p.health === 'unattended' ? closeCmd(p, `Closing: no owner and idle ${days(p.idleH)} days. Reopen if still needed.`) : null,
     repo: p.repo,
   };
 }
@@ -181,7 +182,7 @@ export function taskFor(t, snap, alarm) {
   }
   if (t.type === 'feed') {
     const f = snap.feeds?.[t.id] || {};
-    return { re: `feed:${t.id}`, title: `${f.label || t.id} feed offline`, local: true, text: `Tracegate's ${f.label || t.id} feed is offline: ${f.reason || 'unavailable'}.${t.id === 'bus' ? ' Run `gcloud auth login` in a terminal.' : t.id === 'github' ? ' Run `gh auth status` and `gh auth login` if needed.' : ''}` };
+    return { re: `feed:${t.id}`, title: `${f.label || t.id} feed offline`, local: true, text: `Tracegate's ${f.label || t.id} feed is offline: ${f.reason || 'unavailable'}.${t.id === 'bus' ? ' Run `gcloud auth login` in a terminal.' : authHint(t.id) ? ` ${authHint(t.id)}` : ''}` };
   }
   if (alarm) return { re: alarm.kind, title: alarm.title, text: `${alarm.title}\n${alarm.detail || ''}\n${ASK}` };
   return null;
