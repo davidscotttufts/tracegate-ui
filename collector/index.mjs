@@ -15,6 +15,7 @@ import { collectTracegate, heavyFromBroker, slotsFromTrains } from './tracegate.
 import { collectAttestations } from './attest.mjs';
 import { collectBus, normalizeHost, localHostName, configureHosts } from './bus.mjs';
 import { collectDeployTargets } from './deploytargets.mjs';
+import { collectDeployPolicy } from './deploypolicy.mjs';
 import { loadPlugins } from './plugins.mjs';
 import { deliveryOf, isReady, span } from './delivery.mjs';
 import { repoName, providerOf, authHint } from '../public/js/forge.js';
@@ -142,7 +143,12 @@ export function createCollector(config) {
       const r = await collectDeployTargets({ repoRoots, config });
       // No role store is not an outage: a single machine needs no pool.
       if (r.none) { data.deploy = null; data.deployRoot = null; return { ok: true, reason: r.reason }; }
-      if (r.ok) { data.deploy = r.targets; data.deployRoot = r.root; }
+      if (r.ok) {
+        // Policies and approvals ride along; an older tracegate-ci without them says why.
+        const p = await collectDeployPolicy({ root: r.root, config });
+        data.deploy = { ...r.targets, policy: p.ok ? p.policy : null, approvals: p.ok ? p.approvals : [], policyReason: p.ok ? null : p.reason };
+        data.deployRoot = r.root;
+      }
       return r;
     },
     fleet: async () => {
