@@ -11,6 +11,10 @@ is where you watch them.
 
 ![Tracegate UI in demo mode: machines as islands, the release gate as an airfield, PRs as bags](docs/media/demo.jpg)
 
+[![The 45-second demo film: every agent, every gate](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+
+The 45-second demo film (captioned; recorded in demo mode with synthetic data and codenames).
+
 ## Run it
 
 ```sh
