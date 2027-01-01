@@ -2,6 +2,7 @@
 // dialog's own Send button: the recipient, subject and exact text are on screen and editable first.
 import { R } from './names.js';
 import { MAX_BUS, recipientOptions, relayHeader } from './fixit.js';
+import { postWithToken } from './token.js';
 const escAttr = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const $ = (s) => document.querySelector(s);
@@ -17,6 +18,10 @@ export function createDispatch({ toast }) {
     if (m === 'demo') { cfg = { send: { enabled: false, reason: 'demo floor: these agents are not real' } }; return; }
     cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ send: { enabled: false, reason: 'no tracegate-ui server' } }));
   }
+
+  // Every call that needs the token goes through here: a server restarted since this tab loaded
+  // has a new token, so a stale one is fetched again once instead of failing until a reload.
+  const post = (url, body) => postWithToken(url, body, { getToken: () => cfg.token, reload: () => configure(mode) });
 
   function blocked() {
     if (!cfg.send?.enabled) return cfg.send?.reason || 'sending is unavailable';
@@ -96,11 +101,7 @@ export function createDispatch({ toast }) {
     if (blocked()) return update();
     go.disabled = true;
     go.textContent = 'Sending…';
-    const r = await fetch('/api/send', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-tracegate-ui-token': cfg.token },
-      body: JSON.stringify(sendBody()),
-    }).then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+    const r = await post('/api/send', sendBody());
     go.textContent = 'Send on the bus';
     if (r.ok) {
       close();
@@ -113,8 +114,7 @@ export function createDispatch({ toast }) {
   // Ask the server to re-run one feed now. Same per-boot token as sending.
   async function refresh(feed) {
     if (mode === 'demo') return { ok: false, error: 'demo floor' };
-    return fetch(`/api/refresh?feed=${encodeURIComponent(feed)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-tracegate-ui-token': cfg.token || '' }, body: '{}' })
-      .then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+    return post(`/api/refresh?feed=${encodeURIComponent(feed)}`, {});
   }
 
   // Pool settings (which device deploys which project). Same token; its own switch on the server.
@@ -125,9 +125,8 @@ export function createDispatch({ toast }) {
   }
   async function deployTarget(body) {
     if (!settings().enabled) return { ok: false, error: settings().reason };
-    return fetch('/api/deploy-target', { method: 'POST', headers: { 'content-type': 'application/json', 'x-tracegate-ui-token': cfg.token || '' }, body: JSON.stringify(body) })
-      .then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+    return post('/api/deploy-target', body);
   }
 
-  return { configure, copy, open, blocked, refresh, settings, deployTarget, get mode() { return mode; }, get token() { return cfg.token || ''; } };
+  return { configure, copy, open, blocked, refresh, settings, deployTarget, post, get mode() { return mode; }, get token() { return cfg.token || ''; } };
 }

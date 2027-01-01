@@ -17,7 +17,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
   const menu = createMenu();
   // The PR diff modal. "Send fix…" in it opens the usual dialog with the PR's own fix prompt.
   const diff = createDiffView({
-    getToken: () => dispatch?.token,
+    post: (url, body) => (dispatch ? dispatch.post(url, body) : Promise.resolve({ ok: false, error: 'no server connection' })),
     toast: (...a) => toast(...a),
     onSendFix: ({ repo, number }) => {
       const p = snap?.prs.find((x) => x.repo === repo && x.number === number);
