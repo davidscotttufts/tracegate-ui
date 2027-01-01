@@ -61,11 +61,67 @@ export function editorHtml(choices, { R = plain } = {}) {
   </div>`;
 }
 
+/** A project's policy, as the floor says it. `policy` is null when tracegate-ci cannot show one. */
+export function policyText(dt, project) {
+  if (!dt?.policy) return null;
+  const e = dt.policy[project];
+  if (!e || !e.mode) return { mode: 'off', text: 'off (no policy set: nothing deploys)', tone: 'muted' };
+  const co = e.cosignedBy?.length ? `; co-signed by ${e.cosignedBy.join(', ')}` : '';
+  const tone = e.mode === 'auto' ? 'good' : e.mode === 'ask' ? 'warn' : 'muted';
+  const what = e.mode === 'auto' ? 'auto (a request deploys)' : e.mode === 'ask' ? 'ask (each commit needs an approval)' : 'off';
+  return { mode: e.mode, text: `${what}${e.by ? `, signed by ${e.by}` : ''}${co}`, tone };
+}
+
+/** Approvals not yet used or expired, for one project. */
+export const liveApprovals = (dt, project) => (dt?.approvals || []).filter((a) => a.project === project && a.live);
+
+/** The devices a project may be deployed on (its list, else every deploy device). */
+export function deployChoices(dt, project) {
+  const p = (dt?.projects || []).find((x) => x.project === project);
+  const all = dt?.deployDevices || [];
+  return p?.rule === 'list' ? p.devices.filter((d) => all.some((x) => x.toLowerCase() === d.toLowerCase())) : all;
+}
+
+/**
+ * The deploy buttons under one project, and the open form if any. `edit` and `sign` are the two
+ * switches from /api/config; `act` is { project, kind: 'request'|'approve', tip?, error? }.
+ */
+export function actionsHtml(dt, project, { R = plain, edit = { enabled: false }, sign = { enabled: false }, act = null } = {}) {
+  if (project === '*') return '';
+  const p = esc(project);
+  const out = [];
+  const btn = [];
+  if (edit.enabled) btn.push(`<button class="chip act" data-dp-open="request" data-dp-project="${p}">Deploy on…</button>`);
+  if (sign.enabled && dt?.policy) {
+    btn.push(`<button class="chip act" data-dp-open="approve" data-dp-project="${p}">Approve tip…</button>`);
+    const cur = dt.policy[project]?.mode || 'off';
+    for (const m of ['ask', 'auto', 'off']) if (m !== cur) btn.push(`<button class="chip act ghost" data-dp-policy="${m}" data-dp-project="${p}" title="Signs with your SSH key">Set ${m}</button>`);
+    if (dt.policy[project]?.mode) btn.push(`<button class="chip act ghost" data-dp-cosign="${p}" title="Adds your signature to this policy, unchanged">Co-sign</button>`);
+  }
+  if (btn.length) out.push(`<div class="chips dp-actions">${btn.join('')}</div>`);
+  if (act?.project === project && act.kind === 'request') {
+    const devs = deployChoices(dt, project);
+    out.push(`<div class="dp-form" data-dp-form="request">${devs.length ? `<select data-dp-device>${devs.map((d) => `<option value="${esc(d)}">${esc(R.host(d))}</option>`).join('')}</select>
+      <button class="chip act" data-dp-send="${p}">Send request</button>` : '<span style="color:#8b93a3">No device may deploy it: change its deploy target first.</span>'}
+      <button class="chip act ghost" data-dp-close>Cancel</button>
+      <div>A request is never an approval: the device deploys only under its own signed policy.</div></div>`);
+  }
+  if (act?.project === project && act.kind === 'approve') {
+    const tip = act.tip;
+    out.push(`<div class="dp-form" data-dp-form="approve">${tip?.sha ? `Approve <code>${esc(tip.sha.slice(0, 12))}</code>${tip.subject ? ` ${esc(tip.subject)}` : ''}?
+      <button class="chip act" data-dp-sign="${p}" data-dp-sha="${esc(tip.sha)}">Sign approval</button>` : `<input data-dp-sha-input placeholder="full commit (40 hex)" maxlength="40" size="42"> <button class="chip act" data-dp-sign="${p}">Sign approval</button>${tip?.error ? `<div>${esc(tip.error)}</div>` : ''}`}
+      <button class="chip act ghost" data-dp-close>Cancel</button>
+      <div>One deploy of this commit only. Signed with your SSH key, which must be loaded in ssh-agent.</div></div>`);
+  }
+  if (act?.project === project && act.error) out.push(`<div class="dp-why" style="color:#ffb4b4">${esc(act.error)}</div>`);
+  return out.join('');
+}
+
 /**
  * The control tower's "Deploy targets" section. `edit` is { enabled, reason } from /api/config, and
  * `open` the project whose editor is open, with its choices.
  */
-export function deployTargetsHtml(dt, { R = plain, feed = null, edit = { enabled: false }, open = null } = {}) {
+export function deployTargetsHtml(dt, { R = plain, feed = null, edit = { enabled: false }, sign = { enabled: false }, open = null, act = null } = {}) {
   if (!dt) return feed?.reason ? `<div style="color:#8b93a3">${esc(feed.reason)}</div>` : '<div style="color:#8b93a3">No pool yet.</div>';
   const rows = projectRows(dt);
   const gate = dt.gateDevices?.length ? dt.gateDevices.map((d) => esc(R.host(d))).join(', ') : 'none recorded';
@@ -74,8 +130,11 @@ export function deployTargetsHtml(dt, { R = plain, feed = null, edit = { enabled
   out.push(`<div class="mini-list">${rows.map((r) => `<div>${dotc(TONE[r.holder.tone])}<span><b>${esc(R.repo(r.label))}</b>${r.inherited ? ' <span style="color:#8b93a3">(from *)</span>' : ''}<br>
       <span style="color:#8b93a3">may deploy:</span> ${esc(targetText(r))}${r.primary ? ` <span style="color:#8b93a3">· prefers ${esc(R.host(r.primary))}</span>` : ''}<br>
       <span style="color:#8b93a3">deploying now:</span> <span style="color:${TONE[r.holder.tone]}">${esc(r.holder.host ? r.holder.text.replace(r.holder.host, R.host(r.holder.host)) : r.holder.text)}</span>${r.here ? `<br><span style="color:#8b93a3">here: ${r.here.ok ? 'may deploy' : 'may not deploy'}</span>` : ''}${r.updatedBy ? `<br><span style="color:#8b93a3">set by ${esc(R.host(r.updatedBy))}${r.reason && !R.on ? `: ${esc(r.reason)}` : ''}</span>` : ''}
-      ${edit.enabled ? `<br><button class="chip act" data-dt-edit="${esc(r.project)}">Change…</button>` : ''}</span></div>${open?.project === r.project ? editorHtml(open, { R }) : ''}`).join('') || '<div style="color:#8b93a3">No project has a deploy target yet.</div>'}</div>`);
+      ${(() => { const pt = policyText(dt, r.project); return pt && r.project !== '*' ? `<br><span style="color:#8b93a3">policy:</span> <span style="color:${TONE[pt.tone]}">${esc(pt.text)}</span>` : ''; })()}${liveApprovals(dt, r.project).map((a) => `<br><span style="color:#8b93a3">approved:</span> <code>${esc(a.sha.slice(0, 12))}</code>${a.by ? ` by ${esc(a.by)}` : ''}`).join('')}
+      ${edit.enabled ? `<br><button class="chip act" data-dt-edit="${esc(r.project)}">Change…</button>` : ''}${actionsHtml(dt, r.project, { R, edit, sign, act })}</span></div>${open?.project === r.project ? editorHtml(open, { R }) : ''}`).join('') || '<div style="color:#8b93a3">No project has a deploy target yet.</div>'}</div>`);
   if (!edit.enabled && edit.reason) out.push(`<div style="color:#8b93a3">To change one here: ${esc(edit.reason)}</div>`);
+  if (dt.policyReason) out.push(`<div style="color:#8b93a3">Deploy policies: ${esc(dt.policyReason)}</div>`);
+  else if (dt.policy && !sign.enabled && sign.reason) out.push(`<div style="color:#8b93a3">To approve or set a policy here: ${esc(sign.reason)}</div>`);
   return out.join('');
 }
 

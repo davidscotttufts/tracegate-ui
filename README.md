@@ -57,6 +57,8 @@ Everything has a default, so no config file is fine. When you want one, it is th
 | `tracegate` | `tracegate` | the tracegate CLI, or a path to its `cli.mjs` |
 | `allowSend` | `false` | let the page post notes to agents on the release bus (below) |
 | `allowSettings` | same as `allowSend` | let the page change pool settings: which device deploys which project (below) |
+| `allowSigning` | `false` | let the page sign deploy approvals and policies with this machine's SSH key (below). Never implied by the other switches |
+| `signingKey` | tracegate-ci's default | the private key file to sign with, e.g. `~/.ssh/id_ed25519`. Load it into ssh-agent first |
 | `plugins` | `[]` | your own feeds (below), or a bundled one by name: `["gitlab"]` |
 | `providers.gitlab` | none | GitLab merge requests, with the bundled `gitlab` plugin: `{ "host", "projects", "openLimit", "mergedLimit", "detailLimit" }` ([GitLab](#gitlab)) |
 | `port` | 4777 | also `PORT` |
@@ -206,6 +208,24 @@ it needs `"allowSettings": true` (or `"allowSend": true`), the same-origin token
 A change never stops a running deploy: a device dropped from the list fails its next `role check`, so it
 stops before its traffic shift, and a listed device can claim the role. Changing it is not an approval to
 deploy. A device that still holds a role its target no longer allows shows as an alarm.
+
+**Deploying from here.** Each project row also shows its deploy policy (`off`, `ask` or `auto`), who signed
+it and who co-signed it, and any approvals not yet used (`tracegate deploy policy show --json` and
+`tracegate deploy approvals --json`, tracegate-ci 0.18 or later).
+
+- **Deploy on…** sends a deploy request to one of the devices the project's target allows (`tracegate
+  deploy request <project> --to <device>`). It needs `allowSettings`. A request is never an approval: the
+  device fetches the project's tip itself and deploys only under its own signed policy.
+- **Approve tip…** shows the commit `git ls-remote origin HEAD` gives in the local checkout named like the
+  project (or asks you to paste one), then signs an approval for that one commit (`tracegate deploy
+  approve`).
+- **Set ask / auto / off** signs a new policy for the project, and **Co-sign** adds your signature to the
+  current one (`tracegate deploy policy set|cosign`).
+
+Signing needs `"allowSigning": true`, the same token, and privacy mode off. It uses your SSH key through
+ssh-agent, because no terminal is attached: on a Mac, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519`
+once. Each deploy device checks every signature against its own signer lists, so this page grants nothing
+by itself, and the tracegate-ci hook keeps agents from signing.
 
 ## Privacy and security
 

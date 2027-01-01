@@ -14,6 +14,7 @@ import { checkNote, createGuard, sendNote } from './collector/send.mjs';
 import { busRoots } from './collector/bus.mjs';
 import { prDiff } from './collector/prdiff.mjs';
 import { checkDeployTarget, setDeployTarget } from './collector/deploytargets.mjs';
+import { checkDeployAction, runDeployAction, resolveTip } from './collector/deploypolicy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
@@ -50,6 +51,10 @@ function loadConfig() {
     // Changing pool settings (which device deploys which project). Defaults to allowSend: a machine that
     // may write to the bus may change the pool, which is the user's rule for every machine in it.
     allowSettings: user.allowSettings ?? user.allowSend ?? false,
+    // Signing deploy approvals and policies from a click on this page, with this machine's SSH key
+    // (through ssh-agent). Never on by default, and never implied by allowSend or allowSettings.
+    allowSigning: user.allowSigning === true,
+    signingKey: home(user.signingKey) || null,
     hosts: user.hosts || {},
     tracegate: user.tracegate || null,
     plugins: user.plugins || [],
@@ -72,6 +77,10 @@ const sendState = () => ({
 const settingsState = () => ({
   enabled: !!(config.allowSettings && collector.deployRoot),
   reason: !config.allowSettings ? 'changing settings is off ("allowSettings": true, or "allowSend": true, in tracegate-ui.config.json turns it on)' : !collector.deployRoot ? 'no project here names a tracegate role store' : null,
+});
+const signingState = () => ({
+  enabled: !!(config.allowSigning && collector.deployRoot),
+  reason: !config.allowSigning ? 'signing is off ("allowSigning": true in tracegate-ui.config.json turns it on; the key must be in ssh-agent)' : !collector.deployRoot ? 'no project here names a tracegate role store' : null,
 });
 setInterval(async () => { busRoot = (await busRoots(collector.repoRoots?.() || []))[0]?.root || null; }, 60000).unref();
 
@@ -125,7 +134,7 @@ const server = http.createServer(async (req, res) => {
     // Same-origin only: no CORS headers, so another site can't read the token.
     // The host check stops DNS rebinding from reaching the token.
     if (!guard.hostOk(req)) return json(res, 403, {});
-    return json(res, 200, { token: guard.token, send: sendState(), settings: settingsState() });
+    return json(res, 200, { token: guard.token, send: sendState(), settings: settingsState(), signing: signingState() });
   }
   if (url.pathname === '/api/send') {
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
@@ -166,6 +175,37 @@ const server = http.createServer(async (req, res) => {
     console.log(`Tracegate UI: ${r.dryRun ? 'dry-run' : r.ok ? 'changed' : 'NOT changed'} deploy target for ${c.change.project} → ${c.change.devices.join(', ')}${r.message ? ' · ' + r.message : ''}`);
     if (r.ok && !r.dryRun) await Promise.resolve(collector.refresh('deploy')).catch(() => {});
     return json(res, r.ok ? 200 : 502, r);
+  }
+  if (url.pathname === '/api/deploy-action') {
+    // A deploy request (the settings switch), or an approval, policy or co-sign (the signing switch,
+    // off by default). Same guard as sending. tracegate checks every one again, and each device
+    // checks a signature against its own signer lists: nothing here grants anything by itself.
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+    const why = guard.allows(req);
+    if (why) return json(res, 403, { error: `refused: ${why}` });
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch { return json(res, 400, { error: 'bad request' }); }
+    const snap = cached || snapshot();
+    const c = checkDeployAction(body, { deployTargets: snap.deployTargets });
+    if (!c.ok) return json(res, 400, { error: c.error });
+    const st = c.signs ? signingState() : settingsState();
+    if (!st.enabled) return json(res, 409, { error: st.reason });
+    let r;
+    try { r = await runDeployAction({ root: collector.deployRoot, config, action: c.action, dryRun: !!body.dryRun }); }
+    catch (e) { r = { ok: false, message: String(e.message).slice(0, 200) }; }
+    console.log(`Tracegate UI: ${r.dryRun ? 'dry-run' : r.ok ? 'done' : 'NOT done'} deploy ${c.action.kind} for ${c.action.project}${r.message ? ' · ' + r.message : ''}`);
+    if (r.ok && !r.dryRun) await Promise.resolve(collector.refresh('deploy')).catch(() => {});
+    return json(res, r.ok ? 200 : 502, r);
+  }
+  if (url.pathname === '/api/deploy-tip') {
+    // The commit an approval would name, shown before signing. POST with the token: it runs git.
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+    const why = guard.allows(req);
+    if (why) return json(res, 403, { error: `refused: ${why}` });
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch { return json(res, 400, { error: 'bad request' }); }
+    const r = await resolveTip({ repoRoots: collector.repoRoots?.() || [], project: body.project });
+    return json(res, r.error ? 404 : 200, r);
   }
   if (url.pathname === '/api/refresh') {
     // Re-run one feed now (the floor's "Refresh" button). Same guard as sending: same-origin, token.

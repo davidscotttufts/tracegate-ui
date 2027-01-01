@@ -729,3 +729,9 @@ body.flat #btn-walk, body.flat #btn-tour { opacity: 0.45; }
 @media (max-width: 1250px) { .db-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 canvas.motion { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .db-h { font: 700 11px var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 4px 2px 10px; }
+
+/* Deploying from the tower (deploytargets.js actionsHtml): a form under its project row. */
+.mini-list div.dp-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0 6px; cursor: default; border-bottom: 0; }
+.mini-list div.dp-form > div { flex-basis: 100%; padding: 0; border: 0; display: block; color: var(--muted); }
+.dp-form select, .dp-form input { padding: 4px 8px; border-radius: 7px; background: rgba(0,0,0,0.35); color: var(--text); border: 1px solid var(--line); font: 12px/1.4 var(--font); }
+.dp-form code { color: var(--text); }

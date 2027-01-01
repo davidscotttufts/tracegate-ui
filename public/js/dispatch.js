@@ -128,5 +128,18 @@ export function createDispatch({ toast }) {
     return post('/api/deploy-target', body);
   }
 
-  return { configure, copy, open, blocked, refresh, settings, deployTarget, post, get mode() { return mode; }, get token() { return cfg.token || ''; } };
+  // Signing approvals and policies: its own switch, off unless the server's config turns it on.
+  function signing() {
+    if (mode === 'demo') return { enabled: false, reason: 'demo floor: this pool is not real' };
+    if (R.on) return { enabled: false, reason: 'privacy mode is on: turn it off (P) to sign' };
+    return cfg.signing || { enabled: false, reason: 'this tracegate-ui server cannot sign' };
+  }
+  async function deployAction(body) {
+    const st = ['approve', 'policy', 'cosign'].includes(body.kind) ? signing() : settings();
+    if (!st.enabled) return { ok: false, error: st.reason };
+    return post('/api/deploy-action', body);
+  }
+  const deployTip = (project) => post('/api/deploy-tip', { project });
+
+  return { configure, copy, open, blocked, refresh, settings, signing, deployTarget, deployAction, deployTip, post, get mode() { return mode; }, get token() { return cfg.token || ''; } };
 }

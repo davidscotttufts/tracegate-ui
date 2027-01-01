@@ -12,6 +12,7 @@ const $ = (s) => document.querySelector(s);
 
 export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onPoint, isWalking, onAck }) {
   let dtOpen = null; // the deploy-target editor open in the control tower's inspector
+  let dpAct = null; // the deploy request or approval form open there: { project, kind, tip?, error? }
   let snap = null;
   let tickerFocus = null; // { t, label }: show only the events about one agent, repo or machine
   const menu = createMenu();
@@ -371,7 +372,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
       const f = snap.feeds?.bus || {};
       html = `<div class="insp-kind">release bus</div><div class="insp-title">Notes between machines</div>
         <div class="insp-sec">Deployment queue</div>${queueHtml({ brief: true })}
-        ${snap.deployTargets || snap.feeds?.deploy?.reason ? `<div class="insp-sec" data-sec="deploy-targets">Deploy targets · which device deploys which project</div><div data-dt-host>${deployTargetsHtml(snap.deployTargets, { R, feed: snap.feeds?.deploy, edit: dispatch?.settings?.() || { enabled: false }, open: dtOpen })}</div>` : ''}
+        ${snap.deployTargets || snap.feeds?.deploy?.reason ? `<div class="insp-sec" data-sec="deploy-targets">Deploy targets · which device deploys which project</div><div data-dt-host>${deployTargetsHtml(snap.deployTargets, { R, feed: snap.feeds?.deploy, edit: dispatch?.settings?.() || { enabled: false }, sign: dispatch?.signing?.() || { enabled: false }, open: dtOpen, act: dpAct })}</div>` : ''}
         <div class="row"><button class="insp-link" data-t="${T({ type: 'queue', id: '*' })}">Open the full queue at the release gate →</button></div>
         ${(snap.relays || []).length ? `<div class="insp-sec">Your notes through a release manager</div><div class="mini-list">${[...snap.relays].reverse().slice(0, 8).map(relayRow).join('')}</div>` : ''}
         <div class="insp-sec">Latest notes</div>
@@ -487,7 +488,7 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
   }
 
   // Deploy targets at the control tower: open the editor, reorder, save through the server.
-  const redrawDeploy = () => { const el = $('#inspector-body [data-dt-host]'); if (el) el.innerHTML = deployTargetsHtml(snap.deployTargets, { R, feed: snap.feeds?.deploy, edit: dispatch?.settings?.() || { enabled: false }, open: dtOpen }); };
+  const redrawDeploy = () => { const el = $('#inspector-body [data-dt-host]'); if (el) el.innerHTML = deployTargetsHtml(snap.deployTargets, { R, feed: snap.feeds?.deploy, edit: dispatch?.settings?.() || { enabled: false }, sign: dispatch?.signing?.() || { enabled: false }, open: dtOpen, act: dpAct }); };
   const readEditor = () => {
     const box = $('#inspector-body .dt-editor');
     if (!box || !dtOpen) return dtOpen;
@@ -514,7 +515,36 @@ export function createHud({ onFocus, onSelect, onCritical, dispatch, onWalk, onP
     return true;
   }
 
+  // Deploy requests, approvals and policies (deploypolicy.mjs on the server). Signing buttons are
+  // there only when the server's config allows signing; each one is a click by the person here.
+  async function actClick(e) {
+    const op = e.target.closest('[data-dp-open]');
+    if (op) {
+      dpAct = { project: op.dataset.dpProject, kind: op.dataset.dpOpen };
+      redrawDeploy();
+      if (dpAct.kind === 'approve') { const project = dpAct.project; const tip = await dispatch.deployTip(project); if (dpAct?.project === project) { dpAct = { ...dpAct, tip }; redrawDeploy(); } }
+      return;
+    }
+    if (e.target.closest('[data-dp-close]')) { dpAct = null; redrawDeploy(); return; }
+    if (e.target.closest('[data-dp-device],[data-dp-sha-input]')) return;
+    const run = async (el, body, done) => {
+      el.disabled = true;
+      const r = await dispatch.deployAction(body);
+      if (r.ok) { dpAct = null; toast(done, 'good'); } else dpAct = { ...(dpAct || { project: body.project }), error: r.error || r.message || 'not done' };
+      redrawDeploy();
+    };
+    const sd = e.target.closest('[data-dp-send]');
+    if (sd) { const device = $('#inspector-body [data-dp-device]')?.value; return run(sd, { kind: 'request', project: sd.dataset.dpSend, device }, `${sd.dataset.dpSend}: asked ${device} to deploy its tip`); }
+    const sg = e.target.closest('[data-dp-sign]');
+    if (sg) { const sha = sg.dataset.dpSha || $('#inspector-body [data-dp-sha-input]')?.value?.trim(); return run(sg, { kind: 'approve', project: sg.dataset.dpSign, sha }, `${sg.dataset.dpSign}: approved ${String(sha).slice(0, 12)}`); }
+    const pl = e.target.closest('[data-dp-policy]');
+    if (pl) return run(pl, { kind: 'policy', project: pl.dataset.dpProject, mode: pl.dataset.dpPolicy }, `${pl.dataset.dpProject}: policy is now ${pl.dataset.dpPolicy} (signed)`);
+    const cs = e.target.closest('[data-dp-cosign]');
+    if (cs) return run(cs, { kind: 'cosign', project: cs.dataset.dpCosign }, `${cs.dataset.dpCosign}: co-signed its policy`);
+  }
+
   $('#inspector-body').addEventListener('click', async (e) => {
+    if (e.target.closest('[data-dp-open],[data-dp-close],[data-dp-send],[data-dp-sign],[data-dp-policy],[data-dp-cosign],[data-dp-device],[data-dp-sha-input]')) { e.stopPropagation(); await actClick(e); return; }
     if (!e.target.closest('[data-dt-edit],[data-dt-cancel],[data-dt-any],[data-dt-dev],[data-dt-up],[data-dt-save]')) return;
     e.stopPropagation();
     await deployClick(e);

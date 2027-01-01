@@ -3,13 +3,14 @@
 // records its arguments); nothing reaches a real store.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA, shapeDeployTargets, checkDeployTarget, setDeployTarget, collectDeployTargets, roleRoots } from '../collector/deploytargets.mjs';
-import { projectRows, editorChoices, moveUp, changeBody, deployTargetsHtml } from '../public/js/deploytargets.js';
+import { projectRows, editorChoices, moveUp, changeBody, deployTargetsHtml, policyText, actionsHtml, deployChoices } from '../public/js/deploytargets.js';
+import { shapePolicy, shapeApprovals, checkDeployAction, actionArgs, runDeployAction, resolveTip, allowedDevices } from '../collector/deploypolicy.mjs';
 import { buildSnapshot } from '../collector/index.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,6 +47,12 @@ if (a[0] === 'deploy-target' && a[1] === 'set') {
   if (${fail}) { console.error('tracegate: mac-z is not in the pool'); process.exit(2); }
   console.log(a[2] + ': deploy target is now ' + a.slice(3).filter((x, i, all) => x !== '--reason' && all[i - 1] !== '--reason').join(', ') + ' (set by mac-a)'); process.exit(0);
 }
+if (a[0] === 'deploy' && a[1] === 'policy' && a[2] === 'show') { console.log(JSON.stringify([{ project: 'shop', stored: 'ask', by: 'mac-a (d)', at: new Date().toISOString(), cosignedBy: ['owner-pc (o)'] }])); process.exit(0); }
+if (a[0] === 'deploy' && a[1] === 'approvals') { console.log('[]'); process.exit(0); }
+if (a[0] === 'deploy' && a[1] === 'request') { console.log('tracegate deploy: asked ' + a[4] + ' to look at ' + a[2] + "'s tip (a request, never an approval)"); process.exit(0); }
+if (a[0] === 'deploy' && a[1] === 'approve') { console.log('tracegate deploy: approved ' + a[2] + ' ' + a[3] + ' until later (signed; one deploy, this commit only)'); process.exit(0); }
+if (a[0] === 'deploy' && a[1] === 'policy' && a[2] === 'set') { console.log('tracegate deploy: ' + a[3] + ' is ' + a[4] + ' (signed)'); process.exit(0); }
+if (a[0] === 'deploy' && a[1] === 'policy' && a[2] === 'cosign') { console.log('tracegate deploy: co-signed ' + a[3] + "'s policy (ask); 1 co-signature(s)"); process.exit(0); }
 process.exit(2);
 `);
   return { bin, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []) };
@@ -155,9 +162,10 @@ async function boot(dir, cfg) {
   const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { cwd: dir, env: { ...process.env, HOME: home, PORT: String(port), TRACEGATE_UI_CONFIG: file, TRACEGATE_UI_TRACEGATE: '', TRACEGATE_ROLES_STORE: '' }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 100; i++) { try { await fetch(`${base}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const postTo = (route, token, body, origin = base) => fetch(`${base}${route}`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-tracegate-ui-token': token }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
   const post = (token, body, origin = base) => fetch(`${base}/api/deploy-target`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-tracegate-ui-token': token }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
   const config = () => fetch(`${base}/api/config`).then((r) => r.json());
-  return { p, post, config };
+  return { p, post, postTo, config };
 }
 
 test('the endpoint: refused without the token, off unless settings are allowed, then applied through tracegate', { timeout: 60000 }, async () => {
@@ -185,4 +193,115 @@ test('the endpoint: refused without the token, off unless settings are allowed, 
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(fake.calls().filter((c) => c.args[1] === 'set').at(-1).args, ['deploy-target', 'set', 'shop', 'runner-1', 'mac-b', '--reason', 'runner first']);
   } finally { on.p.kill(); }
+});
+
+// ── deploying from the tower: policies, approvals, requests (collector/deploypolicy.mjs) ──────
+const spawnSyncGit = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
+const DT = { ...shapeDeployTargets(SNAP), policy: shapePolicy([{ project: 'shop', stored: 'ask', by: 'mac-a (d)', at: iso(now), cosignedBy: ['owner-pc (o)'] }]),
+  approvals: shapeApprovals([{ project: 'shop', sha: 'a'.repeat(40), expiresAt: iso(now + 6e5), by: 'mac-a (d)' }, { project: 'shop', sha: 'b'.repeat(40), expiresAt: iso(now + 6e5), usedAt: iso(now), by: 'x' }]) };
+
+test('deploy actions are checked before tracegate: listed devices only, one full commit, known modes, no flags', () => {
+  const ok = (b) => checkDeployAction(b, { deployTargets: DT });
+  assert.deepEqual(ok({ kind: 'request', project: 'shop', device: 'mac-a' }), { ok: true, action: { kind: 'request', project: 'shop', device: 'mac-a' }, signs: false });
+  assert.match(ok({ kind: 'request', project: 'shop', device: 'runner-1' }).error, /may not deploy shop/, 'shop lists mac-b and mac-a only');
+  assert.ok(ok({ kind: 'request', project: 'blog', device: 'runner-1' }).ok, 'blog is any deploy device');
+  assert.deepEqual(allowedDevices(DT, 'newapp'), ['mac-a', 'mac-b', 'runner-1'], 'a project with no target of its own follows *');
+  assert.match(ok({ kind: 'request', project: 'shop', device: '--to' }).error, /choose a device/);
+  assert.equal(ok({ kind: 'approve', project: 'shop', sha: 'A'.repeat(40) }).action.sha, 'a'.repeat(40));
+  assert.equal(ok({ kind: 'approve', project: 'shop', sha: 'A'.repeat(40) }).signs, true);
+  assert.match(ok({ kind: 'approve', project: 'shop', sha: 'abc123' }).error, /full commit/);
+  assert.match(ok({ kind: 'policy', project: 'shop', mode: 'yolo' }).error, /off, ask or auto/);
+  assert.match(ok({ kind: 'cosign', project: '-rf' }).error, /name a project/);
+  assert.match(ok({ kind: 'merge', project: 'shop' }).error, /unknown action/);
+});
+
+test('deploy actions become tracegate arguments, with the configured signing key on signing ones only', async () => {
+  assert.deepEqual(actionArgs({ kind: 'request', project: 'shop', device: 'mac-a' }, { signingKey: '/k' }), ['deploy', 'request', 'shop', '--to', 'mac-a']);
+  assert.deepEqual(actionArgs({ kind: 'approve', project: 'shop', sha: 'a'.repeat(40) }, { signingKey: '/k' }), ['deploy', 'approve', 'shop', 'a'.repeat(40), '--key', '/k']);
+  assert.deepEqual(actionArgs({ kind: 'policy', project: 'shop', mode: 'auto' }), ['deploy', 'policy', 'set', 'shop', 'auto']);
+  assert.deepEqual(actionArgs({ kind: 'cosign', project: 'shop' }, { signingKey: '/k' }), ['deploy', 'policy', 'cosign', 'shop', '--key', '/k']);
+  const r = await runDeployAction({ config: { tracegate: '/bin/tg' }, action: { kind: 'policy', project: 'shop', mode: 'ask' }, dryRun: true });
+  assert.equal(r.command, '/bin/tg deploy policy set shop ask');
+});
+
+test('the tip an approval names comes from the checkout named like the project, shown before signing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgui-tip-'));
+  const g = (cwd, ...a) => { const r = spawnSyncGit(cwd, a); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+  g(dir, 'init', '-q', '--bare', '-b', 'main', path.join(dir, 'origin.git'));
+  g(dir, 'clone', '-q', path.join(dir, 'origin.git'), path.join(dir, 'shop'));
+  g(path.join(dir, 'shop'), 'commit', '-q', '--allow-empty', '-m', 'ship the cart');
+  g(path.join(dir, 'shop'), 'push', '-q', 'origin', 'HEAD:main');
+  const sha = g(path.join(dir, 'shop'), 'rev-parse', 'HEAD');
+  assert.deepEqual(await resolveTip({ repoRoots: [path.join(dir, 'shop')], project: 'shop' }), { sha, subject: 'ship the cart' });
+  assert.match((await resolveTip({ repoRoots: [path.join(dir, 'shop')], project: 'blog' })).error, /no checkout named blog/);
+  assert.match((await resolveTip({ repoRoots: [], project: '--upload-pack=x' })).error, /name a project/);
+});
+
+test('the tower shows each project\'s policy and live approvals; signing buttons only when signing is on', () => {
+  assert.deepEqual(policyText(DT, 'shop'), { mode: 'ask', text: 'ask (each commit needs an approval), signed by mac-a (d); co-signed by owner-pc (o)', tone: 'warn' });
+  assert.equal(policyText(DT, 'blog').mode, 'off');
+  assert.equal(policyText({ ...DT, policy: null }, 'shop'), null);
+  const html = deployTargetsHtml(DT, { edit: { enabled: true }, sign: { enabled: false, reason: 'signing is off' } });
+  assert.match(html, /policy:.*ask \(each commit needs an approval\)/);
+  assert.match(html, /approved:<\/span> <code>aaaaaaaaaaaa<\/code>/);
+  assert.doesNotMatch(html, /bbbbbbbbbbbb/, 'a used approval is not shown');
+  assert.match(html, /data-dp-open="request" data-dp-project="shop"/);
+  assert.doesNotMatch(html, /data-dp-open="approve"|data-dp-policy|data-dp-cosign/, 'no signing buttons while signing is off');
+  assert.match(html, /To approve or set a policy here: signing is off/);
+  const signing = actionsHtml(DT, 'shop', { edit: { enabled: true }, sign: { enabled: true } });
+  assert.match(signing, /data-dp-open="approve"/); assert.match(signing, /data-dp-policy="auto"/); assert.match(signing, /data-dp-policy="off"/);
+  assert.doesNotMatch(signing, /data-dp-policy="ask"/, 'no button for the mode it already has');
+  assert.match(signing, /data-dp-cosign="shop"/);
+  assert.equal(actionsHtml(DT, '*', { edit: { enabled: true }, sign: { enabled: true } }), '', 'the default row has no deploy buttons');
+});
+
+test('the request form offers only the devices the target allows; the approval form names the commit', () => {
+  assert.deepEqual(deployChoices(DT, 'shop'), ['mac-b', 'mac-a']);
+  const req = actionsHtml(DT, 'shop', { edit: { enabled: true }, act: { project: 'shop', kind: 'request' } });
+  assert.match(req, /<option value="mac-b">mac-b<\/option><option value="mac-a">mac-a<\/option><\/select>/);
+  assert.match(req, /never an approval/);
+  const ap = actionsHtml(DT, 'shop', { sign: { enabled: true }, act: { project: 'shop', kind: 'approve', tip: { sha: 'c'.repeat(40), subject: '<b>x</b>' } } });
+  assert.match(ap, /Approve <code>cccccccccccc<\/code> &lt;b&gt;x&lt;\/b&gt;\?/);
+  assert.match(ap, new RegExp(`data-dp-sha="${'c'.repeat(40)}"`));
+  const typed = actionsHtml(DT, 'shop', { sign: { enabled: true }, act: { project: 'shop', kind: 'approve', tip: { error: 'no checkout named shop here' } } });
+  assert.match(typed, /data-dp-sha-input/); assert.match(typed, /no checkout named shop/);
+  const masked = actionsHtml(DT, 'shop', { R: { on: true, host: () => 'Machine X', repo: (x) => x }, edit: { enabled: true }, act: { project: 'shop', kind: 'request' } });
+  assert.match(masked, /<option value="mac-b">Machine X<\/option>/);
+});
+
+test('the deploy-action endpoint: requests under the settings switch, signing only when allowSigning is on', { timeout: 90000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgui-dp-srv-'));
+  repoWithStore(dir);
+  const fake = fakeTracegate(dir);
+  const ready = async (srv, key) => { let cfg; for (let i = 0; i < 300; i++) { cfg = await srv.config(); if (cfg[key]?.enabled) break; await new Promise((r) => setTimeout(r, 100)); } return cfg; };
+  const a = await boot(dir, { tracegate: fake.bin, allowSend: true });
+  try {
+    const cfg = await ready(a, 'settings');
+    assert.equal(cfg.signing.enabled, false, 'allowSend never turns signing on');
+    assert.match(cfg.signing.reason, /allowSigning/);
+    assert.equal((await a.postTo('/api/deploy-action', 'wrong', { kind: 'request', project: 'shop', device: 'mac-a' })).status, 403);
+    let r = await a.postTo('/api/deploy-action', cfg.token, { kind: 'request', project: 'shop', device: 'mac-b' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(fake.calls().filter((c) => c.args[1] === 'request').at(-1).args, ['deploy', 'request', 'shop', '--to', 'mac-b']);
+    r = await a.postTo('/api/deploy-action', cfg.token, { kind: 'request', project: 'shop', device: 'runner-1' });
+    assert.equal(r.status, 400, 'a device the target does not list is refused before tracegate');
+    r = await a.postTo('/api/deploy-action', cfg.token, { kind: 'approve', project: 'shop', sha: 'd'.repeat(40) });
+    assert.equal(r.status, 409, 'signing is off');
+    assert.equal(fake.calls().filter((c) => c.args[1] === 'approve').length, 0, 'nothing was signed');
+  } finally { a.p.kill(); }
+  const b = await boot(dir, { tracegate: fake.bin, allowSigning: true, signingKey: '~/.ssh/id_ed25519' });
+  try {
+    const cfg = await ready(b, 'signing');
+    assert.equal(cfg.signing.enabled, true, `signing never enabled: ${cfg.signing?.reason}`);
+    assert.equal(cfg.settings.enabled, false, 'allowSigning does not turn on requests or targets');
+    let r = await b.postTo('/api/deploy-action', cfg.token, { kind: 'approve', project: 'shop', sha: 'd'.repeat(40) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(fake.calls().filter((c) => c.args[1] === 'approve').at(-1).args, ['deploy', 'approve', 'shop', 'd'.repeat(40), '--key', path.join(dir, 'home', '.ssh', 'id_ed25519')]);
+    r = await b.postTo('/api/deploy-action', cfg.token, { kind: 'policy', project: 'shop', mode: 'auto' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await b.postTo('/api/deploy-action', cfg.token, { kind: 'cosign', project: 'shop' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await b.postTo('/api/deploy-action', cfg.token, { kind: 'request', project: 'shop', device: 'mac-a' });
+    assert.equal(r.status, 409, 'requests stay under the settings switch');
+  } finally { b.p.kill(); }
 });
